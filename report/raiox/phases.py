@@ -1,0 +1,387 @@
+"""Montagem das fases A, B e C. A fase A republica o JSON a cada módulo."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from raiox.collect import (
+    cached_ssllabs,
+    collect_credentials,
+    collect_headers,
+    collect_internetdb,
+    collect_lookalikes,
+    collect_mail,
+    collect_pqc,
+    collect_probe,
+    collect_reputation,
+    collect_ssllabs,
+    collect_surface,
+    pqc_targets_for_apex,
+    pqc_targets_from_scan,
+    rsa_from_hosts,
+    surface_from_scan,
+)
+from raiox.io import PRODUCT, SCHEMA_NAME, SCHEMA_VERSION, Publisher
+from raiox.pqc import CERT_NOTE
+
+MODULE_OK = {"ok", "empty", "skipped", "failed"}
+
+
+@dataclass
+class Ctx:
+    domain: str
+    scan_dir: Path
+    cache: object
+    transport: object
+    resolver: object
+    probes: object
+    catalog: dict
+    publisher: Publisher
+    keys: dict = field(default_factory=dict)
+    profile: str = ""
+    clock: object = None
+    limits: dict = field(default_factory=dict)
+    lookalike_runner: object = None
+
+
+def load_catalog(path: Path | None = None) -> dict:
+    catalog_path = path or Path(__file__).resolve().parents[1] / "viva_catalog.json"
+    return json.loads(Path(catalog_path).read_text(encoding="utf-8"))
+
+
+def publisher_for(scan_dir: Path, phase: str, clock=None) -> Publisher:
+    report = Path(scan_dir) / "report"
+    paths = [
+        Path(scan_dir) / "raio-x.json",
+        Path(scan_dir) / f"raio-x-{phase}.json",
+        report / "raio-x.json",
+        report / f"raio-x-{phase}.json",
+    ]
+    return Publisher(paths, clock=clock)
+
+
+def _base(phase: str, domain: str, profile: str) -> dict:
+    return {
+        "schema": SCHEMA_NAME,
+        "schema_version": SCHEMA_VERSION,
+        "phase": phase,
+        "domain": domain,
+        "generated_at": "",
+        "status": "running",
+        "profile": profile,
+        "product": PRODUCT,
+        "modules": {},
+    }
+
+
+def _step(doc: dict, name: str, publisher: Publisher, fn) -> None:
+    try:
+        status, extra = fn()
+    except Exception:
+        status, extra = "failed", {}
+    doc["modules"][name] = status if status in MODULE_OK else "failed"
+    for key, value in (extra or {}).items():
+        doc[key] = value
+    publisher.publish(doc)
+
+
+def _finish(doc: dict, publisher: Publisher) -> dict:
+    doc["status"] = "complete"
+    publisher.publish(doc)
+    return doc
+
+
+def _conclusion(catalog: dict, phase: str) -> tuple[str, dict]:
+    contacts = catalog.get("contacts") or {}
+    block = {
+        "methodology": (catalog.get("methodology") or {}).get(phase, ""),
+        "next_steps": list(catalog.get("next_steps") or []),
+        "services": list(catalog.get("services") or []),
+        "contacts": {
+            "email": contacts.get("email", ""),
+            "phone": contacts.get("phone", ""),
+            "site": catalog.get("site", ""),
+            "contact_url": contacts.get("contact_url", ""),
+        },
+    }
+    return "ok" if block["methodology"] else "failed", {"conclusion": block}
+
+
+def _limit(ctx: Ctx, name: str, default: int) -> int:
+    try:
+        return int(ctx.limits.get(name, default))
+    except (TypeError, ValueError):
+        return default
+
+
+def _emails(ctx: Ctx):
+    return list(ctx.keys.get("vip_emails") or [])
+
+
+def _tokens(ctx: Ctx):
+    return list(ctx.keys.get("vip_tokens") or [])
+
+
+def run_phase_a(ctx: Ctx) -> dict:
+    doc = _base("a", ctx.domain, ctx.profile or "quick")
+    ctx.publisher.publish(doc)
+    _step(doc, "surface", ctx.publisher, lambda: collect_surface(
+        ctx.domain, ctx.transport, ctx.resolver, ctx.cache, _limit(ctx, "crt_max", 30)
+    ))
+    ips = [item["ip"] for item in doc.get("attack_surface", {}).get("ips", [])]
+    _step(doc, "probe", ctx.publisher, lambda: collect_probe(ctx.domain, ctx.probes.http_get))
+    _step(doc, "internetdb", ctx.publisher, lambda: collect_internetdb(
+        ips, ctx.transport, ctx.cache, _limit(ctx, "internetdb_max", 15)
+    ))
+    _step(doc, "credentials", ctx.publisher, lambda: collect_credentials(
+        ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "a", ctx.clock, _emails(ctx), _tokens(ctx)
+    ))
+    _step(doc, "reputation", ctx.publisher, lambda: collect_reputation(
+        ctx.domain, ips, ctx.resolver, ctx.transport, ctx.keys
+    ))
+    _step(doc, "pqc", ctx.publisher, lambda: collect_pqc(
+        pqc_targets_for_apex(ctx.domain), ctx.probes, ctx.catalog["post_quantum"], ctx.cache
+    ))
+    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "a"))
+    return _finish(doc, ctx.publisher)
+
+
+def _summary_parts(scan_dir: Path):
+    from echo_report import build_model
+    from i18n import t
+
+    model = build_model(scan_dir, "pt-BR", None, None, None)
+    summary = model["summary"]
+    table = [
+        {"label": t("pt-BR", key), "value": summary[field]}
+        for key, field in (
+            ("kpi_subdomains", "subdomains"),
+            ("kpi_resolved", "resolved_hosts"),
+            ("kpi_ports", "open_ports"),
+            ("kpi_web", "web_services"),
+            ("kpi_urls", "urls_historical"),
+            ("kpi_findings", "findings_total"),
+            ("kpi_tls", "tls_certificates"),
+        )
+    ]
+    return model, summary, table
+
+
+def _project_finding(finding: dict, strict: bool) -> dict | None:
+    evidence = [str(item) for item in (finding.get("evidence") or []) if str(item).strip()]
+    description = (finding.get("description") or "").strip()
+    remediation = (finding.get("remediation") or "").strip()
+    if strict and not (description and remediation and evidence):
+        return None
+    return {
+        "id": str(finding.get("id") or ""),
+        "source": str(finding.get("source") or ""),
+        "severity": str(finding.get("severity") or ""),
+        "name": str(finding.get("name") or ""),
+        "target": str(finding.get("target") or ""),
+        "description": description,
+        "remediation": remediation,
+        "evidence": evidence[:10],
+    }
+
+
+def _preview(findings: list[dict]) -> dict:
+    visible = []
+    for finding in findings:
+        projected = _project_finding(finding, strict=True)
+        if projected:
+            visible.append(projected)
+        if len(visible) == 3:
+            break
+    hidden = max(0, len(findings) - len(visible))
+    return {
+        "visible": visible,
+        "hidden_count": hidden,
+        "hidden_label": f"+{hidden} achados ocultos" if hidden else "",
+    }
+
+
+def _applications(model: dict) -> list[dict]:
+    rows = []
+    for item in model["assets"]["web"]:
+        rows.append({
+            "url": item.get("url") or "",
+            "status_code": item.get("status_code"),
+            "title": item.get("title") or "",
+            "technologies": [str(tech) for tech in (item.get("technologies") or [])],
+        })
+    return rows
+
+
+def _certificates(model: dict) -> list[dict]:
+    rows = []
+    for item in model["assets"]["tls"]:
+        issuer = item.get("issuer") or []
+        if isinstance(issuer, str):
+            issuer = [issuer]
+        rows.append({
+            "host": item.get("host") or "",
+            "port": str(item.get("port") or ""),
+            "tls_version": item.get("tls_version") or "",
+            "subject_cn": item.get("subject_cn") or "",
+            "issuer": [str(value) for value in issuer],
+            "not_after": item.get("not_after") or "",
+            "expired": bool(item.get("expired")),
+            "self_signed": bool(item.get("self_signed")),
+            "mismatched": bool(item.get("mismatched")),
+            "untrusted": bool(item.get("untrusted")),
+        })
+    return rows
+
+
+def _surface(ctx: Ctx):
+    status, extra = surface_from_scan(ctx.scan_dir)
+    if status == "empty":
+        return collect_surface(ctx.domain, ctx.transport, ctx.resolver, ctx.cache, _limit(ctx, "crt_max", 30))
+    return status, extra
+
+
+def _ssl_note() -> str:
+    return (
+        "A API do SSL Labs só é consultada na fase B. "
+        "O algoritmo e o tamanho da chave são informativos: o risco pós-quântico está na troca de chaves."
+    )
+
+
+def run_phase_b(ctx: Ctx) -> dict:
+    doc = _base("b", ctx.domain, ctx.profile or "standard")
+    ctx.publisher.publish(doc)
+    _step(doc, "surface", ctx.publisher, lambda: _surface(ctx))
+
+    def summary():
+        model, summary_obj, table = _summary_parts(ctx.scan_dir)
+        ctx.limits["_model"] = model
+        return "ok", {
+            "summary": summary_obj,
+            "summary_table": table,
+            "applications": _applications(model),
+            "findings_preview": _preview(model["findings"]),
+            "certificates": _certificates(model),
+        }
+
+    _step(doc, "summary", ctx.publisher, summary)
+
+    def certificates():
+        status, ssl = collect_ssllabs(
+            ctx.domain,
+            ctx.transport,
+            ctx.cache,
+            timeout_sec=_limit(ctx, "ssllabs_timeout", 120),
+            sleep=ctx.limits.get("sleep"),
+            now=ctx.limits.get("now"),
+        )
+        return status, {"ssl_diagnosis": {"ssllabs": ssl, "rsa": [], "note": _ssl_note()}}
+
+    _step(doc, "certificates", ctx.publisher, certificates)
+    _step(doc, "credentials", ctx.publisher, lambda: collect_credentials(
+        ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "b", ctx.clock, _emails(ctx), _tokens(ctx)
+    ))
+    _step(doc, "email", ctx.publisher, lambda: collect_mail(
+        ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
+    ))
+    _step(doc, "headers", ctx.publisher, lambda: collect_headers(
+        [f"https://{ctx.domain}/", f"http://{ctx.domain}/"], ctx.probes.http_get, ctx.cache
+    ))
+    _step(doc, "lookalikes", ctx.publisher, lambda: collect_lookalikes(
+        ctx.domain, ctx.resolver, ctx.cache, runner=ctx.lookalike_runner
+    ))
+
+    def pqc():
+        targets = pqc_targets_from_scan(ctx.scan_dir, ctx.domain, _limit(ctx, "pqc_max_hosts", 5))
+        status, extra = collect_pqc(targets, ctx.probes, ctx.catalog["post_quantum"], ctx.cache)
+        hosts = extra.get("post_quantum", {}).get("hosts", [])
+        if "ssl_diagnosis" in doc:
+            rsa = rsa_from_hosts(hosts)
+            ssl = doc["ssl_diagnosis"].get("ssllabs") or {}
+            if not rsa and ssl.get("key_alg"):
+                rsa = [{
+                    "host": ctx.domain,
+                    "port": 443,
+                    "algorithm": ssl.get("key_alg") or "",
+                    "bits": ssl.get("key_size"),
+                    "note": CERT_NOTE,
+                }]
+            doc["ssl_diagnosis"]["rsa"] = rsa
+        return status, extra
+
+    _step(doc, "pqc", ctx.publisher, pqc)
+    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "b"))
+    return _finish(doc, ctx.publisher)
+
+
+def run_phase_c(ctx: Ctx) -> dict:
+    doc = _base("c", ctx.domain, ctx.profile or "deep")
+    doc["lucid"] = {
+        "export": True,
+        "integrated": False,
+        "note": "Export documentado para importação no LUCID. O ECHO não envia dados ao LUCID.",
+    }
+    ctx.publisher.publish(doc)
+    _step(doc, "surface", ctx.publisher, lambda: _surface(ctx))
+
+    def findings():
+        model, summary_obj, table = _summary_parts(ctx.scan_dir)
+        ctx.limits["_model"] = model
+        exported = [item for item in (_project_finding(finding, strict=False) for finding in model["findings"]) if item]
+        zap = [item for item in exported if item["source"] == "zap"]
+        return "ok" if exported else "empty", {
+            "summary": summary_obj,
+            "summary_table": table,
+            "findings": exported,
+            "zap": zap,
+        }
+
+    _step(doc, "findings", ctx.publisher, findings)
+    zap_status = "ok" if doc.get("zap") else "empty"
+    doc["modules"]["zap"] = zap_status
+    ctx.publisher.publish(doc)
+    _step(doc, "credentials", ctx.publisher, lambda: collect_credentials(
+        ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "c", ctx.clock, _emails(ctx), _tokens(ctx)
+    ))
+    _step(doc, "email", ctx.publisher, lambda: collect_mail(
+        ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
+    ))
+    _step(doc, "headers", ctx.publisher, lambda: collect_headers(
+        [f"https://{ctx.domain}/", f"http://{ctx.domain}/"], ctx.probes.http_get, ctx.cache
+    ))
+    _step(doc, "lookalikes", ctx.publisher, lambda: collect_lookalikes(
+        ctx.domain, ctx.resolver, ctx.cache, runner=ctx.lookalike_runner
+    ))
+
+    def certificates_cached():
+        status, ssl = cached_ssllabs(ctx.cache)
+        model = ctx.limits["_model"]
+        return status, {
+            "certificates": _certificates(model),
+            "ssl_diagnosis": {"ssllabs": ssl, "rsa": [], "note": _ssl_note()},
+        }
+
+    _step(doc, "certificates", ctx.publisher, certificates_cached)
+
+    def pqc():
+        targets = pqc_targets_from_scan(ctx.scan_dir, ctx.domain, _limit(ctx, "pqc_max_hosts", 5))
+        status, extra = collect_pqc(targets, ctx.probes, ctx.catalog["post_quantum"], ctx.cache)
+        if "ssl_diagnosis" in doc:
+            doc["ssl_diagnosis"]["rsa"] = rsa_from_hosts(extra.get("post_quantum", {}).get("hosts", []))
+        return status, extra
+
+    _step(doc, "pqc", ctx.publisher, pqc)
+    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "c"))
+    return _finish(doc, ctx.publisher)
+
+
+def run_phase(phase: str, ctx: Ctx) -> dict:
+    letter = {"a": "a", "quick": "a", "b": "b", "initial": "b", "c": "c", "full": "c"}.get(phase)
+    if letter == "a":
+        return run_phase_a(ctx)
+    if letter == "b":
+        return run_phase_b(ctx)
+    if letter == "c":
+        return run_phase_c(ctx)
+    raise ValueError(f"fase inválida: {phase}")

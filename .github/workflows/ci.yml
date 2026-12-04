@@ -24,6 +24,7 @@ jobs:
             sudo apt-get install -y -qq jq
           fi
           bash tests/test_port_targets.sh
+          bash tests/test_quick_profile.sh
 
       - uses: actions/setup-go@v5
         with:
@@ -40,8 +41,9 @@ jobs:
           python-version: "3.12"
       - name: Ruff + report smoke test
         run: |
-          pip install ruff reportlab pillow
+          pip install ruff reportlab pillow jsonschema
           ruff check report/ tests/
+          python3 -m unittest discover -s tests -p 'test_*.py'
           python3 tests/make_fixture.py /tmp/fx
           python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both --format both
           python3 -c "import json; d=json.load(open('/tmp/fx/recon-example.com-2026-11-25-120000/report/report-en.json')); assert d['schema']=='echo-report' and d['summary']['findings_total']>0"
