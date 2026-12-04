@@ -17,11 +17,12 @@
     "modules": {"type": "object", "additionalProperties": {"enum": ["ok", "empty", "skipped", "failed"]}},
     "attack_surface": {"type": "object"},
     "internetdb": {"type": "array"},
+    "internetdb_detail": {"type": "string"},
     "target_probe": {"type": "object"},
     "credentials": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "total", "unique_emails", "balance", "cached", "requests", "summary", "detail", "mentions"],
+      "required": ["status", "total", "unique_emails", "balance", "cached", "requests", "summary", "detail", "mentions", "basis"],
       "properties": {
         "status": {"enum": ["ok", "empty", "skipped", "failed"]},
         "total": {"type": ["integer", "null"]},
@@ -31,6 +32,7 @@
         "requests": {"type": "integer", "minimum": 0, "maximum": 2},
         "summary": {"type": "string"},
         "detail": {"type": "string"},
+        "basis": {"type": ["string", "null"], "enum": ["email", "domain_filtered", null]},
         "mentions": {
           "type": "object",
           "additionalProperties": false,

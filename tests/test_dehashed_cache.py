@@ -12,7 +12,7 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 import raiox_helpers  # noqa: E402
-from raiox.dehashed import DehashedClient, email_query, mask_password, mentions_query
+from raiox.dehashed import DehashedClient, email_candidates, mask_password, mentions_query
 from raiox.io import DomainCache
 
 
@@ -51,14 +51,16 @@ class DehashedCacheTest(unittest.TestCase):
         self.assertEqual(len(self.transport.calls), 2)
         email_body = json.loads(self.transport.calls[0]["body"].decode())
         mentions_body = json.loads(self.transport.calls[1]["body"].decode())
+        first_candidate = email_candidates("example.com")[0]
         self.assertEqual(email_body, {
-            "query": email_query("example.com"),
+            "query": first_candidate["query"],
             "page": 1,
             "size": 100,
-            "wildcard": True,
-            "regex": False,
+            "wildcard": first_candidate["wildcard"],
+            "regex": first_candidate["regex"],
             "de_dupe": True,
         })
+        self.assertEqual(first.basis, "email")
         self.assertEqual(mentions_body["query"], mentions_query("example.com"))
         self.assertFalse(mentions_body["wildcard"])
         self.assertEqual(self.transport.calls[0]["headers"]["Dehashed-Api-Key"], raiox_helpers.SECRET_KEY)
@@ -123,6 +125,41 @@ class DehashedCacheTest(unittest.TestCase):
         again = self._client().search_domain("example.com")
         self.assertFalse(again.cached)
         self.assertEqual(len(self.transport.calls), 4)
+
+    def test_email_400_falls_back_to_domain_filter_without_extra_credit(self):
+        transport = raiox_helpers.MapTransport([
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "email:.*@", "status": 400,
+             "body": {"error": "Issue with query format"}},
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "email:@", "status": 400,
+             "body": {"error": "Issue with query format"}},
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "domain:", "status": 200,
+             "body": {
+                 "balance": 6,
+                 "total": 17999,
+                 "entries": [
+                     {"id": "9", "email": ["ceo@example.com"], "password": ["segredo123"], "database_name": "Adobe"},
+                     {"id": "8", "email": ["ceo@example.com"], "password": ["outrasenha"], "database_name": "Adobe"},
+                     {"id": "7", "email": ["someone@gmail.com"], "password": ["MENCAO-NAO-GRAVAR"], "database_name": "combo"},
+                 ],
+             }},
+        ])
+        cache = DomainCache(self.tmp / "fallback", "example.com", ttl_hours=24, clock=lambda: self.clock["now"])
+        result = self._client(transport=transport, cache=cache).search_domain("example.com")
+        self.assertEqual(result.basis, "domain_filtered")
+        self.assertEqual(result.requests, 1)
+        self.assertEqual(result.unique_emails, 1)
+        self.assertEqual(result.total, 2)
+        self.assertEqual(result.mentions_total, 17999)
+        self.assertIn("Issue with query format", result.detail)
+        self.assertEqual(len(transport.calls), 3)
+        self.assertEqual([json.loads(call["body"].decode())["query"] for call in transport.calls], [
+            candidate["query"] for candidate in email_candidates("example.com")
+        ] + ["domain:example.com"])
+        again = self._client(transport=transport, cache=cache).search_domain("example.com")
+        self.assertEqual(len(transport.calls), 3)
+        self.assertEqual(again.requests, 0)
+        self.assertTrue(again.cached)
+        self.assertEqual(again.basis, "domain_filtered")
 
     def test_mask_short_passwords(self):
         self.assertEqual(mask_password(""), "")

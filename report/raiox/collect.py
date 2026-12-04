@@ -169,7 +169,7 @@ def collect_internetdb(ips, transport, cache, limit=15):
     rows = []
     usable = [ip for ip in ips if not skip_ip(ip)][:limit]
     if not usable:
-        return "empty", {"internetdb": []}
+        return "empty", {"internetdb": [], "internetdb_detail": "Nenhum IP público para consultar."}
     any_ok = False
     any_failed = False
     for ip in usable:
@@ -177,6 +177,7 @@ def collect_internetdb(ips, transport, cache, limit=15):
         if hit:
             rows.append(hit)
             any_ok = hit.get("status") == "ok" or any_ok
+            any_failed = hit.get("status") == "failed" or any_failed
             continue
         try:
             resp = transport.request(
@@ -184,22 +185,34 @@ def collect_internetdb(ips, transport, cache, limit=15):
             )
         except Exception:
             any_failed = True
-            rows.append({"ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": []})
+            rows.append({
+                "ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": [],
+                "http_status": None, "detail": "Falha de rede ao consultar o InternetDB.",
+            })
             continue
         if resp.status == 404:
-            row = {"ip": ip, "status": "empty", "ports": [], "vulns": [], "hostnames": [], "tags": []}
+            row = {
+                "ip": ip, "status": "empty", "ports": [], "vulns": [], "hostnames": [], "tags": [],
+                "http_status": 404, "detail": "HTTP 404: InternetDB sem dados para este IP.",
+            }
             cache.put(f"internetdb-{ip.replace(':', '_')}", row)
             rows.append(row)
             continue
         if resp.status != 200:
             any_failed = True
-            rows.append({"ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": []})
+            rows.append({
+                "ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": [],
+                "http_status": resp.status, "detail": _http_detail(resp.status, resp.body),
+            })
             continue
         try:
             data = json.loads(resp.body.decode("utf-8", "replace"))
         except json.JSONDecodeError:
             any_failed = True
-            rows.append({"ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": []})
+            rows.append({
+                "ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": [],
+                "http_status": resp.status, "detail": "HTTP 200: resposta não é JSON.",
+            })
             continue
         ports = []
         for port in data.get("ports") or []:
@@ -214,6 +227,8 @@ def collect_internetdb(ips, transport, cache, limit=15):
             "vulns": [str(item) for item in (data.get("vulns") or [])],
             "hostnames": [str(item) for item in (data.get("hostnames") or [])],
             "tags": [str(item) for item in (data.get("tags") or [])],
+            "http_status": 200,
+            "detail": "",
         }
         cache.put(f"internetdb-{ip.replace(':', '_')}", row)
         rows.append(row)
@@ -222,7 +237,16 @@ def collect_internetdb(ips, transport, cache, limit=15):
         status = "ok" if any(row["status"] == "ok" for row in rows) else "empty"
     else:
         status = "failed" if any_failed else "empty"
-    return status, {"internetdb": rows}
+    failed = [row.get("detail") or "" for row in rows if row.get("status") == "failed" and row.get("detail")]
+    detail = " | ".join(dict.fromkeys(failed)) if failed else ""
+    return status, {"internetdb": rows, "internetdb_detail": detail}
+
+
+def _http_detail(status: int, body: bytes) -> str:
+    text = (body or b"").decode("utf-8", "replace").strip().replace("\n", " ")[:180]
+    if text:
+        return f"HTTP {status}: {text}"
+    return f"HTTP {status}"
 
 
 def collect_probe(domain, http_get):
@@ -421,6 +445,7 @@ def credential_view(result: DehashedResult, phase: str, domain: str, extra_email
             "label": MENTIONS_LABEL,
             "detail": result.mentions_detail,
         },
+        "basis": result.basis,
     }
     entries = list(result.entries)
     if phase in ("b", "c"):

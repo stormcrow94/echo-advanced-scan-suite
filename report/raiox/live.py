@@ -12,6 +12,7 @@ import urllib.error
 import urllib.request
 from urllib.parse import quote
 
+from raiox.http import USER_AGENT
 from raiox.pqc import (
     CERT_NOTE,
     blank_host,
@@ -48,11 +49,12 @@ def _run(cmd: list[str], timeout: float, data: bytes | None = None) -> subproces
 
 
 def _s_client(binary: str, host: str, port: int, timeout: float, force_group: bool) -> str:
-    cmd = [binary, "s_client", "-connect", f"{host}:{port}", "-servername", host, "-brief", "-showcerts"]
+    # Sem -brief: o resumo curto omite o PEM e o bloco Public Key, e o certificado sai vazio.
+    cmd = [binary, "s_client", "-connect", f"{host}:{port}", "-servername", host, "-showcerts"]
     if force_group:
         cmd[2:2] = ["-groups", "X25519MLKEM768", "-tls1_3"]
     try:
-        proc = _run(cmd, timeout)
+        proc = _run(cmd, timeout, b"")
     except (OSError, subprocess.TimeoutExpired):
         return ""
     return (proc.stdout or b"").decode("utf-8", "replace") + "\n" + (proc.stderr or b"").decode("utf-8", "replace")
@@ -130,7 +132,7 @@ class LiveProbes:
         return row
 
     def http_get(self, url: str) -> dict:
-        req = urllib.request.Request(url, method="GET", headers={"User-Agent": "ECHO-RaioX"})
+        req = urllib.request.Request(url, method="GET", headers={"User-Agent": USER_AGENT})
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 headers = {key.lower(): value for key, value in resp.headers.items()}

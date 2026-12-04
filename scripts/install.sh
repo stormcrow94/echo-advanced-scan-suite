@@ -36,12 +36,12 @@ install_system_packages() {
         log "Instalando pacotes (apt)"
         $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
         $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates tzdata curl unzip git jq libpcap0.8 python3 python3-pip python3-venv python3-reportlab fonts-dejavu-core \
+            ca-certificates tzdata curl unzip git jq libpcap0.8 python3 python3-pip python3-venv python3-reportlab fonts-dejavu-core openssh-client \
             perl libnet-ssleay-perl libio-socket-ssl-perl libjson-perl libxml-writer-perl
     elif command -v dnf >/dev/null 2>&1; then
         log "Instalando pacotes (dnf)"
         $SUDO dnf install -y -q epel-release >/dev/null 2>&1 || true
-        $SUDO dnf install -y -q ca-certificates tzdata curl unzip git jq libpcap python3 python3-pip python3-venv python3-reportlab \
+        $SUDO dnf install -y -q ca-certificates tzdata curl unzip git jq libpcap python3 python3-pip python3-venv python3-reportlab openssh-clients \
             dejavu-sans-fonts dejavu-sans-mono-fonts perl perl-Net-SSLeay perl-IO-Socket-SSL perl-JSON perl-XML-Writer \
             || log "Alguns pacotes opcionais não estão disponíveis; verifique com ./recon.sh --check-deps"
     else

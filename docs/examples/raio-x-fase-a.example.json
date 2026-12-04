@@ -73,7 +73,9 @@
       "hostnames": [
         "example.com"
       ],
-      "tags": []
+      "tags": [],
+      "http_status": 200,
+      "detail": ""
     },
     {
       "ip": "192.0.2.11",
@@ -81,9 +83,12 @@
       "ports": [],
       "vulns": [],
       "hostnames": [],
-      "tags": []
+      "tags": [],
+      "http_status": 404,
+      "detail": "HTTP 404: InternetDB sem dados para este IP."
     }
   ],
+  "internetdb_detail": "",
   "credentials": {
     "status": "ok",
     "total": 3,
@@ -91,13 +96,14 @@
     "balance": 6,
     "cached": false,
     "requests": 2,
-    "detail": "Busca email:*@domínio com wildcard. Os e-mails únicos saem da primeira página (até 100 registros).",
+    "detail": "Busca email:.*@example\\.com aceita. Os e-mails únicos saem da primeira página (até 100 registros).",
     "summary": "3 e-mails únicos @example.com (3 registros na busca de e-mail). Até duas consultas neste scan, no máximo dois créditos. As senhas não saem neste documento.",
     "mentions": {
       "total": 17999,
       "label": "registros que citam o domínio",
       "detail": "A busca domain: também conta combolists e registros que só citam o site. Este número não é a contagem de credenciais."
-    }
+    },
+    "basis": "email"
   },
   "reputation": {
     "email_dns": {

@@ -17,6 +17,14 @@ _GROUP = re.compile(r"Negotiated TLS1\.3 group:\s*(\S+)", re.I)
 _TLS13 = re.compile(r"TLSv1\.3", re.I)
 _ALG = re.compile(r"Public Key Algorithm:\s*([A-Za-z0-9-]+)")
 _BITS = re.compile(r"Public-Key:\s*\((\d+)\s+bit\)", re.I)
+_PKEY = re.compile(r"PKEY:\s*([A-Za-z0-9-]+)(?:,\s*(\d+)\s*\(bit\))?", re.I)
+_ALG_NAMES = {
+    "rsaencryption": "RSA",
+    "id-ecpublickey": "EC",
+    "ecpublickey": "EC",
+    "ed25519": "Ed25519",
+    "ed448": "Ed448",
+}
 _OPENSSL_VER = re.compile(r"OpenSSL\s+(\d+)\.(\d+)\.(\d+)")
 
 
@@ -36,15 +44,21 @@ def parse_openssl_text(text: str) -> dict:
     group = group_match.group(1).rstrip(",") if group_match else ""
     alg_match = _ALG.search(text or "")
     algorithm = alg_match.group(1) if alg_match else ""
-    if algorithm.lower() == "rsaencryption":
-        algorithm = "RSA"
     bits_match = _BITS.search(text or "")
+    bits = int(bits_match.group(1)) if bits_match else None
+    if not algorithm or bits is None:
+        pkey = _PKEY.search(text or "")
+        if pkey:
+            algorithm = algorithm or pkey.group(1)
+            if bits is None and pkey.group(2):
+                bits = int(pkey.group(2))
+    algorithm = _ALG_NAMES.get(algorithm.lower(), algorithm)
     return {
         "hybrid": bool(_HYBRID.search(text or "")),
         "group": group,
         "tls13": bool(_TLS13.search(text or "")),
         "cert_algorithm": algorithm,
-        "cert_bits": int(bits_match.group(1)) if bits_match else None,
+        "cert_bits": bits,
     }
 
 

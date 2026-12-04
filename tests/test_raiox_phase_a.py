@@ -53,6 +53,7 @@ class PhaseATest(unittest.TestCase):
         self.assertEqual(doc["modules"]["credentials"], "ok")
         self.assertNotIn("recent", doc["credentials"])
         self.assertEqual(doc["credentials"]["requests"], 2)
+        self.assertEqual(doc["credentials"]["basis"], "email")
         self.assertEqual(doc["credentials"]["unique_emails"], 3)
         self.assertEqual(doc["credentials"]["total"], 3)
         self.assertEqual(doc["credentials"]["mentions"]["total"], 17999)

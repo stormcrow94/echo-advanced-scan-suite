@@ -23,7 +23,7 @@ A fase A é regravada a cada módulo, em arquivo temporário no mesmo diretório
 Meta de poucos minutos. `--max-minutes` nasce em 5 nesse perfil e pode ser alterado. Não há crawling, varredura de portas, Nuclei, Nikto nem ZAP. O único contato com o alvo é um handshake TLS e um GET simples no apex, mais a sonda de troca de chaves.
 
 - Superfície: subdomínios pelo crt.sh e DNS (DoH, para não herdar o fake-IP do Docker Desktop), com os IPs.
-- Portas e CVEs: Shodan InternetDB (`https://internetdb.shodan.io/<ip>`), sem chave e sem pacote de varredura.
+- Portas e CVEs: Shodan InternetDB (`https://internetdb.shodan.io/<ip>`), sem chave e sem pacote de varredura. O transporte manda `User-Agent: ECHO-RaioX (vivasecurity.com.br)`; sem isso o Cloudflare responde 403. O status HTTP e o motivo ficam em `internetdb_detail`.
 - Credenciais: número principal da busca `email:*@domínio` (total de registros e e-mails únicos @domínio). A busca `domain:` fica em `mentions`, com o rótulo "registros que citam o domínio". Senha não entra neste JSON.
 - Reputação: SPF/DMARC/DNSSEC em resumo, DNSBL e, se houver chave, Safe Browsing, URLhaus, VirusTotal. AbuseIPDB é reforço opcional.
 - Indicador pós-quântico: `ready` (pronto), `partial` (parcial) ou `not_ready` (não pronto).
@@ -51,7 +51,10 @@ As fases B e C não repetem as buscas do DeHashed. O cache das buscas fica em `o
 
 `POST https://api.dehashed.com/v2/search`, cabeçalho `Dehashed-Api-Key`, corpo `{query, page, size, wildcard, regex, de_dupe}`. No máximo duas consultas por scan, as duas na primeira página (`size` 100, `de_dupe` true, `regex` false):
 
-1. E-mails do domínio: `query` `email:*@domínio` e `wildcard` true. É o número principal: `credentials.total` (registros dessa busca) e `credentials.unique_emails` (endereços `@domínio` na página). A sintaxe é a da API v2: o curinga vai no booleano `wildcard`, não dá para ligar `regex` ao mesmo tempo. Outra página seria outro crédito, então o total acima de 100 não é paginado.
+1. E-mails do domínio. `email:*@domínio` com `wildcard: true` começa o termo com curinga e a v2 responde `400 {"error": "Issue with query format"}` (não gasta crédito). A documentação não aceita wildcard e regex ao mesmo tempo, e o curinga não pode abrir o termo. O código tenta, nesta ordem, no máximo duas candidatas; a primeira que responder 200 é a contagem principal (`basis: email`):
+   - `email:.*@domínio` com `regex: true` e `wildcard: false` (os pontos do domínio escapados, por exemplo `email:.*@jsl\.com\.br`);
+   - `email:@domínio` com `regex: false` e `wildcard: false` (termo sem curinga, por exemplo `email:@jsl.com.br`).
+   Se as duas voltarem 400, o número principal passa a ser os e-mails `@domínio` filtrados da página do `domain:`, contados no cliente, com `basis: domain_filtered`. O `detail` inclui o corpo do erro da API. Não há terceira busca.
 2. Menções: `query` `domain:domínio`, sem curinga. O total vai em `credentials.mentions`, com o rótulo "registros que citam o domínio". Essa busca também conta combolists e registros que só citam o site, então o número fica inflado e não é a contagem de credenciais.
 
 As duas respostas ficam no mesmo cache do domínio. Erros 401, 403 (sem crédito) e 429 na busca de e-mail marcam o módulo `failed` e não gravam cache. Se só a busca `domain:` falha, a de e-mail permanece em cache e a próxima execução tenta de novo só a que faltou. Sem `DEHASHED_API_KEY`, fica `skipped`. A chave não vai para log, exceção, cache nem JSON. Senha e hash não são armazenados; a senha sai mascarada.

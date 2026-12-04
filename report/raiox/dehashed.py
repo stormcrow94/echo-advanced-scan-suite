@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass, field
 
 from raiox.io import iso_now
@@ -19,6 +20,8 @@ API_URL = "https://api.dehashed.com/v2/search"
 PAGE_SIZE = 100
 MENTIONS_LABEL = "registros que citam o domínio"
 MAX_REQUESTS = 2
+# 400 de formato não gasta crédito. No máximo estas tentativas, nesta ordem.
+MAX_EMAIL_ATTEMPTS = 2
 
 _STATUS_DETAIL = {
     401: "DeHashed recusou a autenticação (401).",
@@ -75,15 +78,37 @@ class DehashedResult:
     observed_at: str = ""
     mentions_total: int | None = None
     mentions_detail: str = ""
+    basis: str | None = None
 
 
-def email_query(domain: str) -> str:
-    """Sintaxe v2 para e-mails do domínio: o curinga fica no corpo (`wildcard: true`).
+def email_candidates(domain: str) -> list[dict]:
+    """Candidatas da busca de e-mail, na ordem em que o código tenta.
 
-    Equivale ao operador `email:*@domínio`. `regex` fica false: a API não aceita
-    regex junto com wildcard.
+    A v2 não aceita wildcard e regex ao mesmo tempo. `email:*@domínio` com
+    `wildcard: true` começa o termo com `*` e a API responde 400
+    (`Issue with query format`). A documentação de wildcard diz que a consulta
+    não pode começar com curinga. Por isso a primeira candidata é regex e a
+    segunda é um termo sem curinga.
     """
-    return f"email:*@{domain}"
+    escaped = re.escape(domain)
+    candidates = [
+        {"query": f"email:.*@{escaped}", "wildcard": False, "regex": True},
+        {"query": f"email:@{domain}", "wildcard": False, "regex": False},
+    ]
+    return candidates[:MAX_EMAIL_ATTEMPTS]
+
+
+def _error_body(body: bytes) -> str:
+    text = (body or b"").decode("utf-8", "replace").strip().replace("\n", " ")
+    if not text:
+        return "sem corpo"
+    try:
+        data = json.loads(text)
+    except json.JSONDecodeError:
+        return text[:300]
+    if isinstance(data, dict) and data.get("error"):
+        return str(data["error"])[:300]
+    return text[:300]
 
 
 def mentions_query(domain: str) -> str:
@@ -134,14 +159,14 @@ class DehashedClient:
             current["mentions"] = mentions
         self.cache.put("dehashed", current)
 
-    def _call(self, query: str, wildcard: bool, key: str):
+    def _call(self, query: str, wildcard: bool, regex: bool, key: str):
         body = json.dumps(
             {
                 "query": query,
                 "page": 1,
                 "size": PAGE_SIZE,
                 "wildcard": wildcard,
-                "regex": False,
+                "regex": regex,
                 "de_dupe": True,
             }
         ).encode()
@@ -153,15 +178,17 @@ class DehashedClient:
         try:
             resp = self.transport.request("POST", API_URL, headers, body, 20)
         except Exception:
-            return None, "Falha de rede ao falar com o DeHashed. A chave não foi registrada."
+            return None, "Falha de rede ao falar com o DeHashed. A chave não foi registrada.", 0
+        if resp.status == 400:
+            return None, f"400 {_error_body(resp.body)}", 400
         if resp.status in _STATUS_DETAIL:
-            return None, _STATUS_DETAIL[resp.status]
+            return None, _STATUS_DETAIL[resp.status], resp.status
         if resp.status != 200:
-            return None, f"DeHashed respondeu {resp.status}."
+            return None, f"DeHashed respondeu {resp.status}. {_error_body(resp.body)}", resp.status
         try:
             data = json.loads(resp.body.decode("utf-8", "replace"))
         except (UnicodeError, json.JSONDecodeError):
-            return None, "Resposta do DeHashed não é JSON."
+            return None, "Resposta do DeHashed não é JSON.", resp.status
         entries = [mask_entry(item) for item in (data.get("entries") or []) if isinstance(item, dict)]
         try:
             total = int(data.get("total") or 0)
@@ -178,7 +205,8 @@ class DehashedClient:
             "balance": balance,
             "entries": entries,
             "observed_at": iso_now(self.clock),
-        }, ""
+            "basis": "email",
+        }, "", 200
 
     def search_domain(self, domain: str) -> DehashedResult:
         key = self._key()
@@ -198,9 +226,20 @@ class DehashedClient:
         mentions = stored.get("mentions") if isinstance(stored.get("mentions"), dict) else None
         requests = 0
         if email is None:
-            email, error = self._call(email_query(domain), True, key)
-            requests += 1
+            email, requests, fatal = self._try_email(domain, key)
+            if fatal:
+                return fatal
+            if email is not None:
+                self._store(email=email)
+        if mentions is None:
+            mentions, error, status = self._call(mentions_query(domain), False, False, key)
+            if status != 400:
+                requests += 1
             if error:
+                if email and email.get("basis") == "email":
+                    kept = self._email_result(domain, email, requests, False)
+                    kept.mentions_detail = error
+                    return kept
                 return DehashedResult(
                     status="failed",
                     detail=error,
@@ -209,24 +248,48 @@ class DehashedClient:
                     balance=None,
                     cached=False,
                     requests=requests,
-                    mentions_detail="A busca de e-mail falhou antes da busca domain:.",
+                    mentions_detail=error,
+                    basis=None,
                 )
-            self._store(email=email)
-        if mentions is None:
-            mentions, error = self._call(mentions_query(domain), False, key)
-            requests += 1
-            if error:
-                kept = self._email_result(domain, email, requests, False)
-                kept.mentions_detail = error
-                return kept
-            self._store(mentions={
+            mentions = {
                 "query": mentions["query"],
                 "total": mentions["total"],
                 "balance": mentions["balance"],
+                "entries": mentions["entries"],
                 "observed_at": mentions["observed_at"],
                 "label": MENTIONS_LABEL,
-            })
-        return self._email_result(domain, email, requests, requests == 0, mentions)
+            }
+            self._store(mentions=mentions)
+        if email and email.get("basis") == "email" and not email.get("rejected"):
+            return self._email_result(domain, email, requests, requests == 0, mentions)
+        return self._filtered_result(domain, email or {}, mentions, requests, requests == 0)
+
+    def _try_email(self, domain: str, key: str):
+        errors = []
+        queries = []
+        for candidate in email_candidates(domain):
+            queries.append(candidate["query"])
+            payload, error, status = self._call(
+                candidate["query"], candidate["wildcard"], candidate["regex"], key,
+            )
+            if status == 400:
+                errors.append(f"{candidate['query']}: {error}")
+                continue
+            if error:
+                return None, 1 if status != 400 else 0, DehashedResult(
+                    status="failed",
+                    detail=error,
+                    total=None,
+                    unique_emails=None,
+                    balance=None,
+                    cached=False,
+                    requests=0 if status == 400 else 1,
+                    mentions_detail="A busca de e-mail falhou antes da busca domain:.",
+                    basis=None,
+                )
+            return payload, 1, None
+        self._store(email={"rejected": True, "basis": "domain_filtered", "errors": errors, "queries": queries})
+        return {"rejected": True, "basis": "domain_filtered", "errors": errors, "queries": queries}, 0, None
 
     def _email_result(self, domain, email, requests, cached, mentions=None) -> DehashedResult:
         entries = domain_entries(list(email.get("entries") or []), domain)
@@ -244,7 +307,7 @@ class DehashedClient:
                 "Este número não é a contagem de credenciais."
             )
         detail = (
-            "Busca email:*@domínio com wildcard. "
+            f"Busca {email.get('query') or 'email'} aceita. "
             "Os e-mails únicos saem da primeira página (até 100 registros)."
         )
         if cached:
@@ -261,4 +324,34 @@ class DehashedClient:
             observed_at=str(email.get("observed_at") or ""),
             mentions_total=mentions_total,
             mentions_detail=mentions_detail,
+            basis="email",
+        )
+
+    def _filtered_result(self, domain, email, mentions, requests, cached) -> DehashedResult:
+        raw_entries = list((mentions or {}).get("entries") or [])
+        entries = domain_entries(raw_entries, domain)
+        unique = unique_email_count(entries, domain)
+        errors = email.get("errors") or []
+        detail = "Contagem filtrada dos registros domain:, sem crédito extra na busca de e-mail."
+        if errors:
+            detail = "Busca de e-mail recusada (400): " + " | ".join(str(item) for item in errors) + ". " + detail
+        if cached:
+            detail = "Resultado em cache. Nenhum crédito novo. " + detail
+        mentions_total = None if not mentions else mentions.get("total")
+        return DehashedResult(
+            status="empty" if unique == 0 else "ok",
+            detail=detail,
+            total=len(entries),
+            unique_emails=unique,
+            balance=None if not mentions else mentions.get("balance"),
+            cached=cached,
+            requests=requests,
+            entries=entries,
+            observed_at=str((mentions or {}).get("observed_at") or ""),
+            mentions_total=mentions_total,
+            mentions_detail=(
+                "A busca domain: também conta combolists e registros que só citam o site. "
+                "A contagem principal usa só os e-mails @domínio desta página."
+            ),
+            basis="domain_filtered",
         )
