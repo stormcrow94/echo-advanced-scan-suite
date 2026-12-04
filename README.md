@@ -34,7 +34,7 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 
 - **Passive + light active recon** in one command, with a global **rate limit** (`--rate`, default 50 req/s)
   and a total **time budget** (`--max-minutes`).
-- **Three profiles** (`passive`, `standard`, `deep`) plus `--modules` / `--skip` for fine control.
+- **Four profiles** (`quick`, `passive`, `standard`, `deep`) plus `--modules` / `--skip` for fine control. `standard` stays the default.
 - **Safe by default**: Nuclei runs non-intrusive template folders with DoS, fuzzing, brute-force and
   default-credential tags excluded; no exploitation modules.
 - **Resilient**: missing tools only skip their module, each module records `ok / empty / skipped / failed`
@@ -64,14 +64,18 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Misconfiguration, exposure, panels, takeovers, SSL and DNS templates (low+); deep adds the `recommended` profile and info | Yes |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Web server checks (deep only, DoS tuning excluded, time-boxed) | Yes |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Passive baseline scan (deep + `--zap`, needs `zap-baseline.py`) | Yes |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | Phase A JSON for the quick profile. TLS handshake and one GET on the apex | Handshake + one GET |
 
 ## Profiles
 
 | Profile | Modules | Use it for |
 |---|---|---|
+| `quick` | TLS handshake and one GET on the apex, plus crt.sh, DNS, InternetDB and a DeHashed count. No crawl, port scan, Nuclei, Nikto or ZAP | Pre-sales demo / quick Raio-X. A few minutes; `--max-minutes` defaults to 5 |
 | `passive` | subdomains, dns, urls | OSINT only; no HTTP traffic to the target |
 | `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review |
 | `deep` | + ports (top 1000), nuclei `recommended` profile (CVEs), nikto, zap\* | Authorized assessments with a maintenance window |
+
+`standard` stays the default. `quick` is the pre-sales profile and writes phase A (`raio-x.json`) incrementally. `standard` also writes phase B (initial report) and `deep` writes phase C (full export for LUCID, with no call to LUCID). Override with `--raio-x quick|initial|full|off` (`--report` is an alias and does not change `--format`). Phases B and C reuse the per-domain cache (`ECHO_CACHE_TTL_HOURS`, default 24) and do not spend another DeHashed credit. See [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requirements
 
@@ -157,12 +161,13 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 |---|---|---|
 | `-d, --domain` | — | Target domain (required) |
 | `-o, --output DIR` | `$ECHO_OUTPUT_DIR`, `/app/output` (Docker) or `./output` | Output root |
-| `-p, --profile` | `standard` | `passive`, `standard`, `deep` |
+| `-p, --profile` | `standard` | `quick`, `passive`, `standard`, `deep` |
 | `-m, --modules LIST` | profile | Comma-separated module list (overrides profile) |
 | `--skip LIST` | — | Modules to skip |
 | `--rate N` | `50` | Requests/s sent to the target (dnsx, naabu, httpx, katana, nuclei) |
 | `--top-ports N` | 100 / 1000 (deep) | `100` or `1000` |
-| `--max-minutes N` | `60` | Time budget; remaining modules are skipped once exceeded |
+| `--max-minutes N` | `60` (`5` on `quick`) | Time budget; remaining modules are skipped once exceeded |
+| `--raio-x` | `auto` | `quick` (phase A), `initial` (phase B), `full` (phase C) or `off`. `auto` follows the profile |
 | `--zap` | off | Enable ZAP baseline (deep profile) |
 | `--dry-run` | — | Print the plan and dependency check, send no traffic |
 | `--check-deps` | — | Check installed tools and exit |

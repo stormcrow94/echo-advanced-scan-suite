@@ -15,7 +15,7 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: ShellCheck
-        run: shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh
+        run: shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh tests/test_quick_profile.sh
 
       - name: Port targets (no live scan)
         run: |

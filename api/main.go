@@ -82,9 +82,10 @@ func (s *server) uniqueScanID(domain, outDir string) (string, error) {
 
 type scanRequest struct {
 	Domain     string `json:"domain"`
-	Profile    string `json:"profile,omitempty"`     // passive | standard | deep
+	Profile    string `json:"profile,omitempty"`     // quick | passive | standard | deep
 	ReportLang string `json:"report_lang,omitempty"` // en | pt-BR | both
 	Format     string `json:"format,omitempty"`      // pdf | json | both | none
+	RaioX      string `json:"raio_x,omitempty"`      // auto | quick | initial | full | off
 	Title      string `json:"title,omitempty"`
 	Client     string `json:"client,omitempty"`
 	Author     string `json:"author,omitempty"`
@@ -183,6 +184,7 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("POST /api/scans", s.auth(s.startScan))
 	mux.HandleFunc("GET /api/scans/{id}", s.auth(s.getScan))
 	mux.HandleFunc("GET /api/scans/{id}/report", s.auth(s.getReportFile))
+	mux.HandleFunc("GET /api/scans/{id}/raio-x", s.auth(s.getRaioX))
 	return mux
 }
 
@@ -239,8 +241,8 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := []string{"-d", domain, "--no-banner"}
-	if v, ok := oneOf(req.Profile, "passive", "standard", "deep"); !ok {
-		writeErr(w, http.StatusBadRequest, "invalid profile (passive|standard|deep)")
+	if v, ok := oneOf(req.Profile, "quick", "passive", "standard", "deep"); !ok {
+		writeErr(w, http.StatusBadRequest, "invalid profile (quick|passive|standard|deep)")
 		return
 	} else if v != "" {
 		args = append(args, "--profile", v)
@@ -256,6 +258,12 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if v != "" {
 		args = append(args, "--format", v)
+	}
+	if v, ok := oneOf(req.RaioX, "auto", "quick", "initial", "full", "off"); !ok {
+		writeErr(w, http.StatusBadRequest, "invalid raio_x (auto|quick|initial|full|off)")
+		return
+	} else if v != "" {
+		args = append(args, "--raio-x", v)
 	}
 	for flag, val := range map[string]string{"--report-title": req.Title, "--client": req.Client, "--author": req.Author} {
 		if val == "" {
@@ -371,6 +379,22 @@ func (s *server) getReportFile(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 	}
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", filepath.Base(dir)+"-"+lang+"."+format))
+	http.ServeFile(w, r, path)
+}
+
+// GET /api/scans/{id}/raio-x — documento vivo (status running ou complete).
+func (s *server) getRaioX(w http.ResponseWriter, r *http.Request) {
+	_, dir, ok := s.scanDir(w, r)
+	if !ok {
+		return
+	}
+	path := filepath.Join(dir, "raio-x.json")
+	if _, err := os.Stat(path); err != nil {
+		writeErr(w, http.StatusNotFound, "raio-x not found")
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Content-Type", "application/json")
 	http.ServeFile(w, r, path)
 }
 

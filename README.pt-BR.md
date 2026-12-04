@@ -34,7 +34,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 
 - **Recon passivo + ativo leve** em um comando, com **limite global de taxa** (`--rate`, padrão 50 req/s) e
   **orçamento de tempo** total (`--max-minutes`).
-- **Três perfis** (`passive`, `standard`, `deep`) e `--modules` / `--skip` para controle fino.
+- **Quatro perfis** (`quick`, `passive`, `standard`, `deep`) e `--modules` / `--skip` para controle fino. O `standard` continua sendo o padrão.
 - **Seguro por padrão**: o Nuclei roda pastas de templates não intrusivos, com tags de DoS, fuzzing, força bruta e
   credenciais padrão excluídas; não há módulos de exploração.
 - **Resiliente**: ferramenta ausente só pula o módulo dela; cada módulo grava `ok / empty / skipped / failed` no
@@ -64,14 +64,18 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Templates de misconfiguration, exposições, painéis, takeover, SSL e DNS (low+); o deep adiciona o profile `recommended` e info | Sim |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Verificações do servidor web (só deep, sem testes de DoS, tempo limitado) | Sim |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Scan passivo baseline (deep + `--zap`, requer `zap-baseline.py`) | Sim |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | JSON da fase A no perfil quick. Handshake TLS e um GET no apex | Handshake + um GET |
 
 ## Perfis
 
 | Perfil | Módulos | Quando usar |
 |---|---|---|
+| `quick` | Handshake TLS e um GET no apex, mais crt.sh, DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Demonstração de pré-venda / Raio-X rápido. Poucos minutos; `--max-minutes` padrão 5 |
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
 | `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
+
+O `standard` continua sendo o padrão. O `quick` é o perfil de pré-venda e grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim. O `standard` também grava a fase B (relatório inicial) e o `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). As fases B e C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h) e não gastam outro crédito do DeHashed. O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requisitos
 
@@ -157,12 +161,13 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 |---|---|---|
 | `-d, --domain` | — | Domínio alvo (obrigatório) |
 | `-o, --output DIR` | `$ECHO_OUTPUT_DIR`, `/app/output` (Docker) ou `./output` | Diretório raiz de saída |
-| `-p, --profile` | `standard` | `passive`, `standard`, `deep` |
+| `-p, --profile` | `standard` | `quick`, `passive`, `standard`, `deep` |
 | `-m, --modules LISTA` | do perfil | Módulos separados por vírgula (substitui o perfil) |
 | `--skip LISTA` | — | Módulos a pular |
 | `--rate N` | `50` | Requisições/s ao alvo (dnsx, naabu, httpx, katana, nuclei) |
 | `--top-ports N` | 100 / 1000 (deep) | `100` ou `1000` |
-| `--max-minutes N` | `60` | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
+| `--max-minutes N` | `60` (`5` no `quick`) | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
+| `--raio-x` | `auto` | `quick` (fase A), `initial` (fase B), `full` (fase C) ou `off`. `auto` segue o perfil |
 | `--zap` | desligado | Habilita ZAP baseline (perfil deep) |
 | `--dry-run` | — | Mostra o plano e as dependências, sem enviar tráfego |
 | `--check-deps` | — | Verifica as ferramentas e sai |
