@@ -21,15 +21,26 @@
     "credentials": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["status", "total", "balance", "cached", "requests", "summary", "detail"],
+      "required": ["status", "total", "unique_emails", "balance", "cached", "requests", "summary", "detail", "mentions"],
       "properties": {
         "status": {"enum": ["ok", "empty", "skipped", "failed"]},
         "total": {"type": ["integer", "null"]},
         "balance": {"type": ["integer", "null"]},
         "cached": {"type": "boolean"},
-        "requests": {"type": "integer", "minimum": 0, "maximum": 1},
+        "unique_emails": {"type": ["integer", "null"]},
+        "requests": {"type": "integer", "minimum": 0, "maximum": 2},
         "summary": {"type": "string"},
-        "detail": {"type": "string"}
+        "detail": {"type": "string"},
+        "mentions": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["total", "label", "detail"],
+          "properties": {
+            "total": {"type": ["integer", "null"]},
+            "label": {"const": "registros que citam o domínio"},
+            "detail": {"type": "string"}
+          }
+        }
       }
     },
     "reputation": {"type": "object"},

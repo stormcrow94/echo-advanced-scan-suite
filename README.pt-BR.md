@@ -75,7 +75,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 | `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
 
-O `standard` continua sendo o padrão. O `quick` é o perfil de pré-venda e grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim. O `standard` também grava a fase B (relatório inicial) e o `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). As fases B e C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h) e não gastam outro crédito do DeHashed. O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
+O `standard` continua sendo o padrão. O `quick` é o perfil de pré-venda e grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim. O `standard` também grava a fase B (relatório inicial) e o `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). As fases B e C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h) e não repetem as até duas buscas do DeHashed. O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requisitos
 

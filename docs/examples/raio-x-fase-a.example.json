@@ -86,12 +86,18 @@
   ],
   "credentials": {
     "status": "ok",
-    "total": 2,
-    "balance": 7,
+    "total": 3,
+    "unique_emails": 3,
+    "balance": 6,
     "cached": false,
-    "requests": 1,
-    "detail": "Consulta única ao DeHashed.",
-    "summary": "2 credenciais associadas ao domínio. Uma consulta, um crédito. As senhas não saem neste documento."
+    "requests": 2,
+    "detail": "Busca email:*@domínio com wildcard. Os e-mails únicos saem da primeira página (até 100 registros).",
+    "summary": "3 e-mails únicos @example.com (3 registros na busca de e-mail). Até duas consultas neste scan, no máximo dois créditos. As senhas não saem neste documento.",
+    "mentions": {
+      "total": 17999,
+      "label": "registros que citam o domínio",
+      "detail": "A busca domain: também conta combolists e registros que só citam o site. Este número não é a contagem de credenciais."
+    }
   },
   "reputation": {
     "email_dns": {
@@ -192,7 +198,7 @@
     "detail": ""
   },
   "conclusion": {
-    "methodology": "O perfil quick não faz crawling, varredura de portas, Nuclei, Nikto nem ZAP. A superfície vem do Certificate Transparency (crt.sh) e do DNS. Portas e CVEs vêm do Shodan InternetDB, sem chave e sem pacote de varredura. O único contato com o alvo é um handshake TLS e um GET simples no apex, além da sonda de troca de chaves. Credencial vazada entra só como contagem e resumo (DeHashed, no máximo uma consulta por domínio, com cache). Reputação usa DNS e DNSBL. Safe Browsing, URLhaus, VirusTotal e AbuseIPDB só rodam se houver chave no ambiente.",
+    "methodology": "O perfil quick não faz crawling, varredura de portas, Nuclei, Nikto nem ZAP. A superfície vem do Certificate Transparency (crt.sh) e do DNS. Portas e CVEs vêm do Shodan InternetDB, sem chave e sem pacote de varredura. O único contato com o alvo é um handshake TLS e um GET simples no apex, além da sonda de troca de chaves. Credencial vazada entra só como contagem e resumo: a busca de e-mail do domínio (email:*@domínio) é o número principal, e a busca domain: fica como registros que citam o domínio. No máximo duas consultas por scan, com cache. Reputação usa DNS e DNSBL. Safe Browsing, URLhaus, VirusTotal e AbuseIPDB só rodam se houver chave no ambiente.",
     "next_steps": [
       "Confirmar com o cliente quais ativos da lista são dele. O Raio-X é uma fotografia externa, não um teste de invasão.",
       "Habilitar a troca de chaves híbrida X25519MLKEM768 nos terminadores TLS e revisar o KEX do SSH que está na internet.",

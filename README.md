@@ -75,7 +75,7 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 | `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review |
 | `deep` | + ports (top 1000), nuclei `recommended` profile (CVEs), nikto, zap\* | Authorized assessments with a maintenance window |
 
-`standard` stays the default. `quick` is the pre-sales profile and writes phase A (`raio-x.json`) incrementally. `standard` also writes phase B (initial report) and `deep` writes phase C (full export for LUCID, with no call to LUCID). Override with `--raio-x quick|initial|full|off` (`--report` is an alias and does not change `--format`). Phases B and C reuse the per-domain cache (`ECHO_CACHE_TTL_HOURS`, default 24) and do not spend another DeHashed credit. See [docs/RAIO-X.md](docs/RAIO-X.md).
+`standard` stays the default. `quick` is the pre-sales profile and writes phase A (`raio-x.json`) incrementally. `standard` also writes phase B (initial report) and `deep` writes phase C (full export for LUCID, with no call to LUCID). Override with `--raio-x quick|initial|full|off` (`--report` is an alias and does not change `--format`). Phases B and C reuse the per-domain cache (`ECHO_CACHE_TTL_HOURS`, default 24) and do not repeat the up-to-two DeHashed searches. See [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requirements
 

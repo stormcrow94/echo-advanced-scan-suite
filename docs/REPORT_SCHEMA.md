@@ -77,5 +77,9 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
 
 Findings are sorted by severity (critical → unknown), then name and target.
 
+## Raio-X (fases A, B e C)
+
+As contagens de credencial do Raio-X não ficam neste schema. O contrato é `docs/schemas/raio-x-fase-a-1.0.schema.json` (e os das fases B e C). O número principal é a busca `email:*@domínio`: `credentials.unique_emails` e `credentials.total` (registros dessa busca). `credentials.mentions.total` é a busca `domain:`, com o rótulo "registros que citam o domínio", e não substitui a contagem de e-mails. Nas fases B e C cada vazamento traz `breach_date`, `date_kind` (`breach` ou `publication`), `date_source` (`dehashed`, `hibp` ou `unknown`) e `description`.
+
 Sample files built from fake `example.com` data: [`samples/report-en.json`](../samples/report-en.json),
 [`samples/report-pt-BR.json`](../samples/report-pt-BR.json).

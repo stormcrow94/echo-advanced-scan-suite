@@ -9,7 +9,8 @@ Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Change
 - Fase A: superfície (crt.sh + DNS), portas e CVEs pelo Shodan InternetDB, contagem de credenciais no DeHashed, reputação, indicador pós-quântico e próximos passos lidos de `report/viva_catalog.json`.
 - Fase B: sumário do relatório que já existia, três achados com evidência, descrição e correção, `+N achados ocultos`, e-mail (SPF com o limite de 10 lookups, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, DNSSEC, CAA, STARTTLS, RDAP), cabeçalhos, domínios parecidos e o detalhe pós-quântico por host. SSL Labs só nesta fase.
 - Fase C: export documentado para o LUCID (todos os achados, ciclo de vida das credenciais, VIPs, ZAP), sem chamada ao LUCID.
-- DeHashed v2 com no máximo uma busca por domínio, cache (`ECHO_CACHE_TTL_HOURS`, padrão 24 h) e senha mascarada. Sem `DEHASHED_API_KEY` o módulo fica `skipped`. As outras chaves estão nomeadas em `.env.example`.
+- DeHashed v2 com até duas buscas por scan no mesmo cache (`ECHO_CACHE_TTL_HOURS`, padrão 24 h): `email:*@domínio` com `wildcard` true é a contagem principal (registros e e-mails únicos); `domain:` fica em `mentions` como registros que citam o domínio. Senha mascarada. Sem `DEHASHED_API_KEY` o módulo fica `skipped`.
+- Datas de vazamento para as fases B e C a partir de `GET /data-wells` (paginação `page` e `count`), em cache versionado por `ECHO_BREACH_CATALOG_TTL_DAYS` (padrão 7), com backoff em 429. Sem data no DeHashed, usa a lista pública do Have I Been Pwned. Coletânea marca `date_kind: publication`.
 - OpenSSL 3.5.10 na imagem, só como CLI em `/opt/openssl`, para testar o grupo `X25519MLKEM768` (0x11EC). A libssl do Ubuntu 24.04 continua a 3.0.
 - Visual da VIVA nos PDF/HTML: `#030d48`, `#5808fd`, `#0f5af1`, `#9601f8`, Montserrat e Open Sans.
 

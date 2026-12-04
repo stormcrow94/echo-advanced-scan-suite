@@ -409,48 +409,96 @@
   ],
   "credentials": {
     "status": "ok",
-    "total": 2,
-    "balance": 7,
+    "total": 3,
+    "unique_emails": 3,
+    "balance": 6,
     "cached": true,
     "requests": 0,
-    "detail": "Resultado em cache. Nenhum crédito novo.",
-    "summary": "2 credenciais no cache do domínio. Nenhum crédito novo foi gasto.",
+    "detail": "Resultado em cache. Nenhum crédito novo. Busca email:*@domínio com wildcard. Os e-mails únicos saem da primeira página (até 100 registros).",
+    "summary": "3 e-mails únicos @example.com (3 registros na busca de e-mail). Resultado em cache. Nenhum crédito novo. Senhas mascaradas.",
+    "mentions": {
+      "total": 17999,
+      "label": "registros que citam o domínio",
+      "detail": "A busca domain: também conta combolists e registros que só citam o site. Este número não é a contagem de credenciais."
+    },
+    "date_note": "Data de divulgação da coletânea, não a do vazamento original. Sem correspondência no catálogo, a data fica desconhecida e vai para o fim da lista.",
     "recent": [
       {
         "id": "20",
+        "email": "user@example.com",
+        "database_name": "ALIEN TXTBASE",
+        "password_masked": "o********a",
+        "has_password": true,
+        "breach_date": "2024-05-01",
+        "date_kind": "publication",
+        "date_source": "dehashed",
+        "description": "Data de divulgação da coletânea, não a do vazamento original. Combolist compilation of stealer logs."
+      },
+      {
+        "id": "30",
         "email": "ceo@example.com",
-        "database_name": "Leak A",
+        "database_name": "Adobe",
         "password_masked": "s********3",
-        "has_password": true
+        "has_password": true,
+        "breach_date": "2013-10-04",
+        "date_kind": "breach",
+        "date_source": "dehashed",
+        "description": "Vazamento da Adobe."
       },
       {
         "id": "10",
-        "email": "user@example.com",
-        "database_name": "Leak B",
-        "password_masked": "o********a",
-        "has_password": true
+        "email": "guest@example.com",
+        "database_name": "Mystery Dump",
+        "password_masked": "s*******9",
+        "has_password": true,
+        "breach_date": null,
+        "date_kind": null,
+        "date_source": "unknown",
+        "description": "Data desconhecida."
       }
     ],
     "lifecycle": [
       {
         "id": "20",
-        "email": "ceo@example.com",
-        "database_name": "Leak A",
-        "password_masked": "s********3",
-        "has_password": true,
-        "has_hash": true,
-        "observed_at": "2026-12-04T19:45:00-03:00",
-        "status": "exposed"
-      },
-      {
-        "id": "10",
         "email": "user@example.com",
-        "database_name": "Leak B",
+        "database_name": "ALIEN TXTBASE",
         "password_masked": "o********a",
         "has_password": true,
         "has_hash": false,
         "observed_at": "2026-12-04T19:45:00-03:00",
-        "status": "exposed"
+        "status": "exposed",
+        "breach_date": "2024-05-01",
+        "date_kind": "publication",
+        "date_source": "dehashed",
+        "description": "Data de divulgação da coletânea, não a do vazamento original. Combolist compilation of stealer logs."
+      },
+      {
+        "id": "30",
+        "email": "ceo@example.com",
+        "database_name": "Adobe",
+        "password_masked": "s********3",
+        "has_password": true,
+        "has_hash": true,
+        "observed_at": "2026-12-04T19:45:00-03:00",
+        "status": "exposed",
+        "breach_date": "2013-10-04",
+        "date_kind": "breach",
+        "date_source": "dehashed",
+        "description": "Vazamento da Adobe."
+      },
+      {
+        "id": "10",
+        "email": "guest@example.com",
+        "database_name": "Mystery Dump",
+        "password_masked": "s*******9",
+        "has_password": true,
+        "has_hash": false,
+        "observed_at": "2026-12-04T19:45:00-03:00",
+        "status": "exposed",
+        "breach_date": null,
+        "date_kind": null,
+        "date_source": "unknown",
+        "description": "Data desconhecida."
       }
     ],
     "vips": [
@@ -461,12 +509,17 @@
     ],
     "triage": [
       {
+        "email": "user@example.com",
+        "priority": "media",
+        "reason": "senha exposta"
+      },
+      {
         "email": "ceo@example.com",
         "priority": "alta",
         "reason": "VIP com senha exposta"
       },
       {
-        "email": "user@example.com",
+        "email": "guest@example.com",
         "priority": "media",
         "reason": "senha exposta"
       }

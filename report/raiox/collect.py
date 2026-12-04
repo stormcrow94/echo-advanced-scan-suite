@@ -5,9 +5,11 @@ import ipaddress
 import json
 import shutil
 import subprocess
+from pathlib import Path
 from urllib.parse import quote
 
-from raiox.dehashed import DehashedClient, DehashedResult
+from raiox.breaches import PUBLICATION_NOTE, BreachCatalog
+from raiox.dehashed import MENTIONS_LABEL, DehashedClient, DehashedResult
 from raiox.pqc import CERT_NOTE, blank_host, indicator_for
 
 SECURITY_HEADERS = (
@@ -404,59 +406,81 @@ def _abuseipdb(transport, ips, key):
     return skipped
 
 
-def credential_view(result: DehashedResult, phase: str, extra_emails=(), extra_tokens=()) -> tuple[str, dict]:
+def credential_view(result: DehashedResult, phase: str, domain: str, extra_emails=(), extra_tokens=(), catalog=None) -> tuple[str, dict]:
     base = {
         "status": result.status,
         "total": result.total,
+        "unique_emails": result.unique_emails,
         "balance": result.balance,
         "cached": result.cached,
         "requests": result.requests,
         "detail": result.detail,
+        "summary": _credential_summary(result, domain, phase),
+        "mentions": {
+            "total": result.mentions_total,
+            "label": MENTIONS_LABEL,
+            "detail": result.mentions_detail,
+        },
     }
+    entries = list(result.entries)
+    if phase in ("b", "c"):
+        entries = _with_dates(entries, catalog)
+        base["date_note"] = (
+            f"{PUBLICATION_NOTE} Sem correspondência no catálogo, a data fica desconhecida e vai para o fim da lista."
+        )
+    return result.status, _phase_credentials(phase, base, entries, result.observed_at, extra_emails, extra_tokens)
+
+
+def _credential_summary(result: DehashedResult, domain: str, phase: str) -> str:
     if result.status == "skipped":
-        base["summary"] = "Módulo não consultou o DeHashed: falta DEHASHED_API_KEY."
-        return "skipped", _phase_credentials(phase, base, [], result.observed_at, extra_emails, extra_tokens)
+        return "Módulo não consultou o DeHashed: falta DEHASHED_API_KEY."
     if result.status == "failed":
-        base["summary"] = result.detail
-        return "failed", _phase_credentials(phase, base, [], result.observed_at, extra_emails, extra_tokens)
-    total = result.total or 0
-    if result.cached:
-        base["summary"] = f"{total} credenciais no cache do domínio. Nenhum crédito novo foi gasto."
-    elif total == 0:
-        base["summary"] = "Nenhuma credencial associada ao domínio nesta consulta."
+        return result.detail
+    unique = result.unique_emails or 0
+    records = result.total or 0
+    if records == 0:
+        lead = f"Nenhum e-mail @{domain} na busca de e-mail."
     else:
-        base["summary"] = f"{total} credenciais associadas ao domínio. Uma consulta, um crédito. Senhas mascaradas."
-    return result.status, _phase_credentials(phase, base, result.entries, result.observed_at, extra_emails, extra_tokens)
+        lead = f"{unique} e-mails únicos @{domain} ({records} registros na busca de e-mail)."
+    if result.cached or result.requests == 0:
+        credit = " Resultado em cache. Nenhum crédito novo."
+    else:
+        credit = " Até duas consultas neste scan, no máximo dois créditos."
+    tail = " As senhas não saem neste documento." if phase == "a" else " Senhas mascaradas."
+    return lead + credit + tail
+
+
+def _with_dates(entries: list, catalog) -> list:
+    dated = []
+    for entry in entries:
+        meta = {
+            "breach_date": None,
+            "date_kind": None,
+            "date_source": "unknown",
+            "description": "Data desconhecida.",
+        }
+        if catalog is not None:
+            meta = catalog.lookup(entry.get("database_name") or "")
+        row = dict(entry)
+        row.update(meta)
+        dated.append(row)
+    dated.sort(key=lambda item: (bool(item.get("breach_date")), item.get("breach_date") or ""), reverse=True)
+    return dated
 
 
 def _phase_credentials(phase, base, entries, observed_at, extra_emails, extra_tokens):
-    ordered = sorted(entries, key=lambda item: _id_key(item.get("id")), reverse=True)
     if phase == "a":
-        base["summary"] = _summary_without_leaks(base["summary"])
         return {"credentials": base}
-    recent = [_public_leak(item) for item in ordered[:3]]
+    recent = [_public_leak(item) for item in entries[:3]]
     if phase == "b":
         base["recent"] = recent
         return {"credentials": base}
-    vips, triage = _vip_triage(ordered, extra_emails, extra_tokens)
+    vips, triage = _vip_triage(entries, extra_emails, extra_tokens)
     base["recent"] = recent
-    base["lifecycle"] = [_lifecycle_row(item, observed_at) for item in ordered]
+    base["lifecycle"] = [_lifecycle_row(item, observed_at) for item in entries]
     base["vips"] = vips
     base["triage"] = triage
     return {"credentials": base}
-
-
-def _summary_without_leaks(summary: str) -> str:
-    if "Senhas mascaradas" in summary:
-        return summary.replace("Senhas mascaradas.", "As senhas não saem neste documento.")
-    return summary
-
-
-def _id_key(value) -> int:
-    try:
-        return int(value or 0)
-    except (TypeError, ValueError):
-        return 0
 
 
 def _public_leak(entry: dict) -> dict:
@@ -466,6 +490,10 @@ def _public_leak(entry: dict) -> dict:
         "database_name": entry.get("database_name") or "",
         "password_masked": entry.get("password_masked") or "",
         "has_password": bool(entry.get("has_password")),
+        "breach_date": entry.get("breach_date"),
+        "date_kind": entry.get("date_kind"),
+        "date_source": entry.get("date_source") or "unknown",
+        "description": entry.get("description") or "Data desconhecida.",
     }
 
 
@@ -480,6 +508,10 @@ def _lifecycle_row(entry: dict, observed_at: str) -> dict:
         "has_hash": bool(entry.get("has_hash")),
         "observed_at": observed_at,
         "status": "exposed" if exposed else "listed",
+        "breach_date": entry.get("breach_date"),
+        "date_kind": entry.get("date_kind"),
+        "date_source": entry.get("date_source") or "unknown",
+        "description": entry.get("description") or "Data desconhecida.",
     }
 
 
@@ -517,7 +549,15 @@ def _vip_triage(entries, extra_emails, extra_tokens):
 def collect_credentials(domain, transport, cache, api_key, phase, clock, extra_emails=(), extra_tokens=()):
     client = DehashedClient(transport, cache, api_key=api_key, clock=clock)
     result = client.search_domain(domain)
-    return credential_view(result, phase, extra_emails, extra_tokens)
+    catalog = None
+    if phase in ("b", "c"):
+        catalog = BreachCatalog(
+            Path(cache.dir).parent / "catalog",
+            transport,
+            api_key=api_key or "",
+            clock=clock,
+        )
+    return credential_view(result, phase, domain, extra_emails, extra_tokens, catalog)
 
 
 def _spf(domain, resolver):

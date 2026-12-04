@@ -30,7 +30,15 @@
     "summary_table": {"type": "array"},
     "findings": {"type": "array"},
     "zap": {"type": "array"},
-    "credentials": {"type": "object"},
+    "credentials": {
+      "type": "object",
+      "properties": {
+        "recent": {"type": "array", "maxItems": 3, "items": {"$ref": "#/definitions/leak"}},
+        "lifecycle": {"type": "array", "items": {"$ref": "#/definitions/leak"}},
+        "date_note": {"type": "string"},
+        "mentions": {"type": "object"}
+      }
+    },
     "email": {"type": "object"},
     "http_headers": {"type": "array"},
     "lookalikes": {"type": "object"},
@@ -38,5 +46,17 @@
     "ssl_diagnosis": {"type": "object"},
     "post_quantum": {"type": "object"},
     "conclusion": {"type": "object"}
+  },
+  "definitions": {
+    "leak": {
+      "type": "object",
+      "required": ["breach_date", "date_kind", "date_source", "description"],
+      "properties": {
+        "breach_date": {"type": ["string", "null"]},
+        "date_kind": {"type": ["string", "null"], "enum": ["breach", "publication", null]},
+        "date_source": {"enum": ["dehashed", "hibp", "unknown"]},
+        "description": {"type": "string"}
+      }
+    }
   }
 }

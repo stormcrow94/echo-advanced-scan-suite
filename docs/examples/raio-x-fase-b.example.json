@@ -460,26 +460,52 @@
   },
   "credentials": {
     "status": "ok",
-    "total": 2,
-    "balance": 7,
+    "total": 3,
+    "unique_emails": 3,
+    "balance": 6,
     "cached": false,
-    "requests": 1,
-    "detail": "Consulta única ao DeHashed.",
-    "summary": "2 credenciais associadas ao domínio. Uma consulta, um crédito. Senhas mascaradas.",
+    "requests": 2,
+    "detail": "Busca email:*@domínio com wildcard. Os e-mails únicos saem da primeira página (até 100 registros).",
+    "summary": "3 e-mails únicos @example.com (3 registros na busca de e-mail). Até duas consultas neste scan, no máximo dois créditos. Senhas mascaradas.",
+    "mentions": {
+      "total": 17999,
+      "label": "registros que citam o domínio",
+      "detail": "A busca domain: também conta combolists e registros que só citam o site. Este número não é a contagem de credenciais."
+    },
+    "date_note": "Data de divulgação da coletânea, não a do vazamento original. Sem correspondência no catálogo, a data fica desconhecida e vai para o fim da lista.",
     "recent": [
       {
         "id": "20",
+        "email": "user@example.com",
+        "database_name": "ALIEN TXTBASE",
+        "password_masked": "o********a",
+        "has_password": true,
+        "breach_date": "2024-05-01",
+        "date_kind": "publication",
+        "date_source": "dehashed",
+        "description": "Data de divulgação da coletânea, não a do vazamento original. Combolist compilation of stealer logs."
+      },
+      {
+        "id": "30",
         "email": "ceo@example.com",
-        "database_name": "Leak A",
+        "database_name": "Adobe",
         "password_masked": "s********3",
-        "has_password": true
+        "has_password": true,
+        "breach_date": "2013-10-04",
+        "date_kind": "breach",
+        "date_source": "dehashed",
+        "description": "Vazamento da Adobe."
       },
       {
         "id": "10",
-        "email": "user@example.com",
-        "database_name": "Leak B",
-        "password_masked": "o********a",
-        "has_password": true
+        "email": "guest@example.com",
+        "database_name": "Mystery Dump",
+        "password_masked": "s*******9",
+        "has_password": true,
+        "breach_date": null,
+        "date_kind": null,
+        "date_source": "unknown",
+        "description": "Data desconhecida."
       }
     ]
   },
@@ -728,7 +754,7 @@
     "detail": ""
   },
   "conclusion": {
-    "methodology": "O relatório inicial reaproveita o scan do perfil standard (ou o cache do mesmo domínio) e não repete a consulta paga ao DeHashed. O sumário é a tabela-resumo já usada no relatório do ECHO. Entram aplicações, certificados, o diagnóstico do SSL Labs (só nesta fase), três achados com evidência, descrição e correção, o contador do que ficou de fora, as credenciais mais recentes com senha mascarada, a autenticação de e-mail, os cabeçalhos HTTP, domínios parecidos resolvidos só por DNS e o detalhe pós-quântico por host.",
+    "methodology": "O relatório inicial reaproveita o scan do perfil standard (ou o cache do mesmo domínio) e não repete as consultas pagas ao DeHashed. Os vazamentos mais recentes usam a data do catálogo data-wells e, se faltar, a do Have I Been Pwned. O sumário é a tabela-resumo já usada no relatório do ECHO. Entram aplicações, certificados, o diagnóstico do SSL Labs (só nesta fase), três achados com evidência, descrição e correção, o contador do que ficou de fora, as credenciais mais recentes com senha mascarada, a autenticação de e-mail, os cabeçalhos HTTP, domínios parecidos resolvidos só por DNS e o detalhe pós-quântico por host.",
     "next_steps": [
       "Confirmar com o cliente quais ativos da lista são dele. O Raio-X é uma fotografia externa, não um teste de invasão.",
       "Habilitar a troca de chaves híbrida X25519MLKEM768 nos terminadores TLS e revisar o KEX do SSH que está na internet.",

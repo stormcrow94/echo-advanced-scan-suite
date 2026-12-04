@@ -67,7 +67,14 @@ class PhaseCTest(unittest.TestCase):
             )
 
         run_phase_b(make_ctx("b", "standard"))
-        dehashed_after_b = len([call for call in transport.calls if "dehashed" in call["url"]])
+        def search_posts():
+            return [call for call in transport.calls if call["method"] == "POST" and "/v2/search" in call["url"]]
+
+        def well_gets():
+            return [call for call in transport.calls if "data-wells" in call["url"]]
+
+        dehashed_after_b = len(search_posts())
+        wells_after_b = len(well_gets())
         ssllabs_after_b = len([call for call in transport.calls if "ssllabs" in call["url"]])
         probes_after_b = (len(probes.tls_calls), len(probes.ssh_calls), len(probes.starttls_calls), len(probes.http_calls))
         doc = run_phase_c(make_ctx("c", "deep"))
@@ -81,13 +88,21 @@ class PhaseCTest(unittest.TestCase):
         self.assertEqual(doc["credentials"]["requests"], 0)
         self.assertTrue(any(item["email"] == "ceo@example.com" for item in doc["credentials"]["vips"]))
         self.assertTrue(any(item["priority"] == "alta" for item in doc["credentials"]["triage"]))
+        self.assertEqual(len(doc["credentials"]["lifecycle"]), 3)
+        kinds = {row["database_name"]: row for row in doc["credentials"]["lifecycle"]}
+        self.assertEqual(kinds["ALIEN TXTBASE"]["date_kind"], "publication")
+        self.assertEqual(kinds["Mystery Dump"]["date_source"], "unknown")
         for row in doc["credentials"]["lifecycle"]:
+            self.assertIn(row["date_source"], {"dehashed", "hibp", "unknown"})
             self.assertRegex(row["password_masked"], r"^$|^\*+$|^[^*]\*+[^*]$")
         raiox_helpers.assert_no_secrets(json.dumps(doc))
-        dehashed_after_c = len([call for call in transport.calls if "dehashed" in call["url"]])
+        dehashed_after_c = len(search_posts())
+        wells_after_c = len(well_gets())
         ssllabs_after_c = len([call for call in transport.calls if "ssllabs" in call["url"]])
-        self.assertEqual(dehashed_after_b, 1)
-        self.assertEqual(dehashed_after_c, 1)
+        self.assertEqual(dehashed_after_b, 2)
+        self.assertEqual(dehashed_after_c, 2)
+        self.assertEqual(wells_after_b, 1)
+        self.assertEqual(wells_after_c, 1)
         self.assertEqual(ssllabs_after_b, 1)
         self.assertEqual(ssllabs_after_c, 1)
         self.assertEqual(calls["runner"], 1)

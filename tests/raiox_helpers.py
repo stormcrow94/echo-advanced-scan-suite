@@ -29,7 +29,7 @@ def validate(doc: dict, schema_name: str) -> None:
 
 
 def assert_no_secrets(blob: str) -> None:
-    for secret in (SECRET_KEY, RAW_PASSWORD, RAW_HASH, "outrasenha"):
+    for secret in (SECRET_KEY, RAW_PASSWORD, RAW_HASH, "outrasenha", "semdata99", "MENCAO-NAO-GRAVAR"):
         if secret in blob:
             raise AssertionError(f"segredo vazou no documento: {secret}")
 
@@ -41,11 +41,16 @@ class MapTransport:
 
     def request(self, method, url, headers=None, body=None, timeout=30):
         self.calls.append({"method": method, "url": url, "headers": dict(headers or {}), "body": body})
+        raw_body = body.decode("utf-8", "replace") if isinstance(body, (bytes, bytearray)) else (body or "")
         for spec in self.routes:
-            if spec["method"] == method and spec["match"] in url:
-                payload = spec["body"]
-                raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
-                return Response(spec["status"], raw)
+            if spec["method"] != method or spec["match"] not in url:
+                continue
+            needle = spec.get("body_has")
+            if needle and needle not in raw_body:
+                continue
+            payload = spec["body"]
+            raw = payload if isinstance(payload, bytes) else json.dumps(payload).encode()
+            return Response(spec["status"], raw)
         return Response(404, b"{}")
 
     def urls(self):
@@ -117,26 +122,73 @@ class FakeProbes:
         }
 
 
-def dehashed_payload():
+def dehashed_email_payload():
     return {
-        "balance": 7,
-        "total": 2,
+        "balance": 8,
+        "total": 3,
         "entries": [
             {
-                "id": "20",
+                "id": "30",
                 "email": ["ceo@example.com"],
                 "password": [RAW_PASSWORD],
                 "hashed_password": [RAW_HASH],
-                "database_name": "Leak A",
+                "database_name": "Adobe",
+            },
+            {
+                "id": "20",
+                "email": ["user@example.com"],
+                "password": ["outrasenha"],
+                "database_name": "ALIEN TXTBASE",
             },
             {
                 "id": "10",
-                "email": ["user@example.com"],
-                "password": ["outrasenha"],
-                "database_name": "Leak B",
+                "email": ["guest@example.com"],
+                "password": ["semdata99"],
+                "database_name": "Mystery Dump",
             },
         ],
     }
+
+
+def dehashed_mentions_payload():
+    return {
+        "balance": 6,
+        "total": 17999,
+        "entries": [
+            {
+                "id": "1",
+                "email": ["someone@gmail.com"],
+                "password": ["MENCAO-NAO-GRAVAR"],
+                "database_name": "combolist",
+            },
+        ],
+    }
+
+
+def dehashed_routes():
+    return [
+        {"method": "POST", "match": "api.dehashed.com", "body_has": "email:", "status": 200,
+         "body": dehashed_email_payload()},
+        {"method": "POST", "match": "api.dehashed.com", "body_has": "domain:", "status": 200,
+         "body": dehashed_mentions_payload()},
+    ]
+
+
+def catalog_routes():
+    return [
+        {"method": "GET", "match": "api.dehashed.com/data-wells", "status": 200, "body": {
+            "next_page": False,
+            "total": 2,
+            "data_wells": [
+                {"name": "Adobe", "date": "2013-10-04", "description": "Vazamento da Adobe.", "records": 1},
+                {"name": "ALIEN TXTBASE", "date": "2024-05-01",
+                 "description": "Combolist compilation of stealer logs.", "records": 10},
+            ],
+        }},
+        {"method": "GET", "match": "haveibeenpwned.com/api/v3/breaches", "status": 200, "body": [
+            {"Name": "Other", "Title": "Other Breach", "BreachDate": "2020-01-01", "Description": "Outro."},
+        ]},
+    ]
 
 
 def phase_a_routes():
@@ -148,7 +200,7 @@ def phase_a_routes():
             "ip": "192.0.2.10", "ports": [443, 80], "vulns": ["CVE-2024-0001"], "hostnames": ["example.com"], "tags": [],
         }},
         {"method": "GET", "match": "internetdb.shodan.io/192.0.2.11", "status": 404, "body": {}},
-        {"method": "POST", "match": "api.dehashed.com", "status": 200, "body": dehashed_payload()},
+        *dehashed_routes(),
     ]
 
 
@@ -164,7 +216,8 @@ def phase_a_resolver():
 def phase_b_routes():
     includes = " ".join(f"include:s{i}.example.net" for i in range(11))
     return [
-        {"method": "POST", "match": "api.dehashed.com", "status": 200, "body": dehashed_payload()},
+        *dehashed_routes(),
+        *catalog_routes(),
         {"method": "GET", "match": "api.ssllabs.com", "status": 200, "body": {
             "status": "READY",
             "endpoints": [{"grade": "A", "details": {"key": {"alg": "RSA", "size": 2048}}}],

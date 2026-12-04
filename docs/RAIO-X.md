@@ -24,7 +24,7 @@ Meta de poucos minutos. `--max-minutes` nasce em 5 nesse perfil e pode ser alter
 
 - Superfície: subdomínios pelo crt.sh e DNS (DoH, para não herdar o fake-IP do Docker Desktop), com os IPs.
 - Portas e CVEs: Shodan InternetDB (`https://internetdb.shodan.io/<ip>`), sem chave e sem pacote de varredura.
-- Credenciais: DeHashed, só contagem e resumo. Senha não entra neste JSON.
+- Credenciais: número principal da busca `email:*@domínio` (total de registros e e-mails únicos @domínio). A busca `domain:` fica em `mentions`, com o rótulo "registros que citam o domínio". Senha não entra neste JSON.
 - Reputação: SPF/DMARC/DNSSEC em resumo, DNSBL e, se houver chave, Safe Browsing, URLhaus, VirusTotal. AbuseIPDB é reforço opcional.
 - Indicador pós-quântico: `ready` (pronto), `partial` (parcial) ou `not_ready` (não pronto).
 - Conclusão, metodologia e próximos passos, com serviços e contatos da VIVA lidos de `report/viva_catalog.json`.
@@ -37,7 +37,7 @@ Reaproveita o scan do `standard` (a janela prática continua na casa de 20 a 30 
 - Aplicações e certificados.
 - Diagnóstico SSL/TLS pela API do SSL Labs, só aqui, com timeout `SSLLABS_TIMEOUT_SEC` (padrão 120). RSA e tamanho de chave são informativos.
 - Três achados com evidência, descrição e correção, e o texto `+N achados ocultos`.
-- Total de credenciais e os dois ou três vazamentos mais recentes da página única. Senha sempre mascarada.
+- Total de e-mails únicos @domínio e os dois ou três vazamentos mais recentes da página, ordenados pela data do catálogo. Sem data, ficam no fim. Senha sempre mascarada. Coletânea marca `date_kind: publication` (data de divulgação, não a do vazamento original).
 - E-mail e DNS: SPF (incluindo a falha de mais de 10 lookups da RFC 7208), DKIM nos seletores comuns, DMARC (`p=none` e `rua`), MTA-STS, TLS-RPT, BIMI, DNSSEC (presença de DS, sem validar a cadeia inteira), CAA, STARTTLS e certificado nos MX, DNSBL e expiração do domínio via RDAP.
 - Cabeçalhos HTTP de segurança, domínios parecidos (dnstwist em modo `--registered`, só DNS; sem o binário, um gerador interno com o mesmo critério) e o pós-quântico por host.
 
@@ -45,11 +45,24 @@ Reaproveita o scan do `standard` (a janela prática continua na casa de 20 a 30 
 
 Todos os achados, credenciais com ciclo de vida, VIPs e triagem, e os alertas do ZAP. O campo `lucid.integrated` é `false`: o JSON é o contrato de importação, e o ECHO não chama o LUCID. Se a fase B já rodou dentro do TTL, o SSL Labs entra pelo cache; a fase C não dispara essa API.
 
-As fases B e C não repetem a consulta do DeHashed. O cache fica em `output/.cache/<domínio>/` (ou `ECHO_CACHE_DIR`), com TTL `ECHO_CACHE_TTL_HOURS` (padrão 24).
+As fases B e C não repetem as buscas do DeHashed. O cache das buscas fica em `output/.cache/<domínio>/` (ou `ECHO_CACHE_DIR`), com TTL `ECHO_CACHE_TTL_HOURS` (padrão 24). O catálogo de datas é outro arquivo, em `output/.cache/catalog/`, com TTL `ECHO_BREACH_CATALOG_TTL_DAYS` (padrão 7).
 
 ## DeHashed
 
-`POST https://api.dehashed.com/v2/search`, cabeçalho `Dehashed-Api-Key`, corpo `{query, page, size, wildcard, regex, de_dupe}`. Uma busca, uma página (`size` 100), `domain:<domínio>`, sem curinga e sem regex. O `total` da resposta é a contagem, mesmo quando passa de 100: outra página seria outro crédito. Erros 401, 403 (sem crédito) e 429 marcam o módulo `failed` e não gravam cache. Sem `DEHASHED_API_KEY`, fica `skipped`. A chave não vai para log, exceção, cache nem JSON. Senha e hash não são armazenados; a senha sai mascarada.
+`POST https://api.dehashed.com/v2/search`, cabeçalho `Dehashed-Api-Key`, corpo `{query, page, size, wildcard, regex, de_dupe}`. No máximo duas consultas por scan, as duas na primeira página (`size` 100, `de_dupe` true, `regex` false):
+
+1. E-mails do domínio: `query` `email:*@domínio` e `wildcard` true. É o número principal: `credentials.total` (registros dessa busca) e `credentials.unique_emails` (endereços `@domínio` na página). A sintaxe é a da API v2: o curinga vai no booleano `wildcard`, não dá para ligar `regex` ao mesmo tempo. Outra página seria outro crédito, então o total acima de 100 não é paginado.
+2. Menções: `query` `domain:domínio`, sem curinga. O total vai em `credentials.mentions`, com o rótulo "registros que citam o domínio". Essa busca também conta combolists e registros que só citam o site, então o número fica inflado e não é a contagem de credenciais.
+
+As duas respostas ficam no mesmo cache do domínio. Erros 401, 403 (sem crédito) e 429 na busca de e-mail marcam o módulo `failed` e não gravam cache. Se só a busca `domain:` falha, a de e-mail permanece em cache e a próxima execução tenta de novo só a que faltou. Sem `DEHASHED_API_KEY`, fica `skipped`. A chave não vai para log, exceção, cache nem JSON. Senha e hash não são armazenados; a senha sai mascarada.
+
+### Datas dos vazamentos
+
+`/v2/search` não devolve data. A fonte principal é o catálogo gratuito `GET https://api.dehashed.com/data-wells` (o caminho `/v2/data-wells` responde 404), com o mesmo cabeçalho `Dehashed-Api-Key`. A paginação documentada usa `page` (a partir de 1) e `count` (20 ou 50; o ECHO pede 50) e segue enquanto `next_page` for true. O catálogo completo entra em cache local versionado (`schema_version` 1.0) e não é baixado de novo dentro do TTL. Resposta 429 espera 1 s, 2 s, 4 s e 8 s antes de desistir daquela página; sem o catálogo inteiro, o arquivo não é gravado e a próxima execução tenta outra vez.
+
+O cruzamento é `database_name` com `name`, depois de minúsculas e de tirar pontuação e espaços repetidos. Se não houver data no DeHashed, entra a lista pública do Have I Been Pwned: `GET https://haveibeenpwned.com/api/v3/breaches`, sem chave, com `User-Agent: ECHO-RaioX (vivasecurity.com.br)` e o campo `BreachDate`, também em cache. Sem correspondência, `date_source` é `unknown`, a descrição é "Data desconhecida." e o item vai para o fim da ordenação.
+
+Coletâneas e combolists (ALIEN TXTBASE, Collections, Naz.API, Cit0day, ou quando o nome ou a descrição trazem collection, combolist ou compilation) ficam com `date_kind: publication`. O texto do relatório diz que é a data de divulgação, não a do vazamento original. Nos demais casos com data, `date_kind` é `breach`. Cada vazamento leva `breach_date`, `date_kind`, `date_source` (`dehashed`, `hibp` ou `unknown`) e `description`. A fase B ordena por data e mostra os três mais recentes. A fase C lista todos, com data.
 
 As outras integrações seguem a mesma regra: sem a chave, ou se a chamada falha, o módulo fica `skipped` ou `failed` e o pipeline continua. Os nomes estão em `.env.example`, sem valor.
 
@@ -105,7 +118,8 @@ docker run --rm -d --name echo-api -p 127.0.0.1:8080:8080 -v "${PWD}/output:/app
 ## Pendências
 
 - internet.nl, se um dia for pedido, só com flag desligada por padrão.
-- DeHashed não pagina: acima de 100 registros o `total` está certo e o ciclo de vida cobre a primeira página.
+- DeHashed não pagina a busca: acima de 100 registros o `total` está certo, os e-mails únicos e as datas saem da primeira página, e o ciclo de vida cobre essa página.
+- O catálogo data-wells só é gravado quando a paginação termina (`next_page` false). Um 429 no meio adia o cache para a próxima execução.
 - DKIM olha seletores comuns, não um inventário do provedor.
 - DNSSEC confere DS no pai e não valida a cadeia.
 - SSL Labs pode estourar o timeout e ficar `failed` sem derrubar a fase B.

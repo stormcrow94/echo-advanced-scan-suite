@@ -72,8 +72,18 @@ class PhaseBTest(unittest.TestCase):
         self.assertEqual(doc["email"]["rdap"]["expiration"], "2027-11-25T00:00:00Z")
         self.assertTrue(doc["email"]["starttls"][0]["ok"])
         self.assertEqual(doc["ssl_diagnosis"]["ssllabs"]["grade"], "A")
-        self.assertEqual(len(doc["credentials"]["recent"]), 2)
-        for leak in doc["credentials"]["recent"]:
+        recent = doc["credentials"]["recent"]
+        self.assertEqual([item["database_name"] for item in recent], ["ALIEN TXTBASE", "Adobe", "Mystery Dump"])
+        self.assertEqual(recent[0]["breach_date"], "2024-05-01")
+        self.assertEqual(recent[0]["date_kind"], "publication")
+        self.assertEqual(recent[0]["date_source"], "dehashed")
+        self.assertIn("divulgação", recent[0]["description"])
+        self.assertEqual(recent[1]["date_kind"], "breach")
+        self.assertEqual(recent[1]["breach_date"], "2013-10-04")
+        self.assertIsNone(recent[2]["breach_date"])
+        self.assertEqual(recent[2]["date_source"], "unknown")
+        self.assertEqual(recent[2]["description"], "Data desconhecida.")
+        for leak in recent:
             self.assertRegex(leak["password_masked"], r"^$|^\*+$|^[^*]\*+[^*]$")
         self.assertEqual(doc["lookalikes"]["engine"], "builtin")
         self.assertIn("exampl3.com", {item["domain"] for item in doc["lookalikes"]["domains"]})

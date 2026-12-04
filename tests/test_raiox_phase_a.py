@@ -52,7 +52,13 @@ class PhaseATest(unittest.TestCase):
         self.assertEqual((scan / "raio-x.json").read_text(encoding="utf-8")[:1], "{")
         self.assertEqual(doc["modules"]["credentials"], "ok")
         self.assertNotIn("recent", doc["credentials"])
-        self.assertEqual(doc["credentials"]["requests"], 1)
+        self.assertEqual(doc["credentials"]["requests"], 2)
+        self.assertEqual(doc["credentials"]["unique_emails"], 3)
+        self.assertEqual(doc["credentials"]["total"], 3)
+        self.assertEqual(doc["credentials"]["mentions"]["total"], 17999)
+        self.assertEqual(doc["credentials"]["mentions"]["label"], "registros que citam o domínio")
+        self.assertTrue(doc["credentials"]["summary"].startswith("3 e-mails únicos @example.com"))
+        self.assertNotIn("17999", doc["credentials"]["summary"])
         self.assertEqual(doc["internetdb"][0]["vulns"], ["CVE-2024-0001"])
         self.assertEqual(doc["target_probe"]["status_code"], 200)
         self.assertIn("www.example.com", {row["host"] for row in doc["attack_surface"]["subdomains"]})
@@ -64,7 +70,7 @@ class PhaseATest(unittest.TestCase):
         blob = json_blob(doc) + (tmp / "cache" / "example.com" / "dehashed.json").read_text(encoding="utf-8")
         raiox_helpers.assert_no_secrets(blob)
         joined = " ".join(transport.urls())
-        for banned in ("ssllabs", "nuclei", "naabu", "katana", "nikto", "zap"):
+        for banned in ("ssllabs", "nuclei", "naabu", "katana", "nikto", "zap", "data-wells"):
             self.assertNotIn(banned, joined)
         self.assertEqual(probes.starttls_calls, [])
         self.assertEqual(len(probes.tls_calls), 1)
