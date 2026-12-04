@@ -22,7 +22,7 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
   "scan": {
     "id": "recon-example.com-2026-11-25-120000",
     "target": "example.com",
-    "profile": "standard",                // passive | standard | deep
+    "profile": "standard",                // quick | passive | standard | deep
     "status": "completed",                // running | completed | failed
     "started_at": "2026-11-25T12:00:00-03:00",
     "finished_at": "2026-11-25T12:20:28-03:00",

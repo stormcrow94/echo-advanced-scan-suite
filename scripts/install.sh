@@ -109,6 +109,22 @@ install_waymore() {
     fi
 }
 
+# Sem o binário, a fase B usa um gerador interno e só reporta quem resolve no DNS.
+install_dnstwist() {
+    local venv="${OPT}/venv"
+    log "  dnstwist ${DNSTWIST_VERSION} (opcional)"
+    if [[ ! -x "${venv}/bin/pip" ]]; then
+        python3 -c "import venv" >/dev/null 2>&1 || { log "python3-venv ausente; dnstwist fica de fora"; return 0; }
+        $SUDO python3 -m venv "$venv" || { log "venv não criado; dnstwist fica de fora"; return 0; }
+    fi
+    if $SUDO "${venv}/bin/pip" install --quiet "dnstwist==${DNSTWIST_VERSION}"; then
+        $SUDO chmod -R a+rX "$venv"
+        $SUDO ln -sfn "${venv}/bin/dnstwist" "${BIN}/dnstwist" || true
+    else
+        log "dnstwist opcional não instalado; domínios parecidos usam o gerador interno"
+    fi
+}
+
 install_tools() {
     $SUDO mkdir -p "$BIN" "$OPT"
     log "Ferramentas ProjectDiscovery / waymore / findomain (${ARCH})"
@@ -118,6 +134,7 @@ install_tools() {
         gh_zip "projectdiscovery/${t}" "v${v}" "${t}_${v}_linux_${ARCH}.zip" "$t"
     done
     install_waymore
+    install_dnstwist
     local fd_asset="findomain-linux.zip"; [[ "$ARCH" == "arm64" ]] && fd_asset="findomain-aarch64.zip"
     gh_zip Findomain/Findomain "${FINDOMAIN_VERSION}" "$fd_asset" findomain
 
