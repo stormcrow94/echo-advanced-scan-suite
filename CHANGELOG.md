@@ -2,6 +2,15 @@
 
 Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2026.12.0] - 2026-12-04
+
+### Corrigido
+- **Etapa de portas**: o naabu 2.7 não usa os A/AAAA que o dnsx já gravou. Ele resolve de novo cada linha de `-l` com resolvers públicos (UDP/53) e, sem `-system-resolver`, ignora o DNS do container (`127.0.0.11` no Docker Desktop). Se nenhuma linha vira IP, o processo termina com `[FTL] Could not run enumeration: no valid ipv4 or ipv6 targets were found` e o ECHO marcava o módulo como `failed`. Agora `hosts/port_targets.txt` leva os IPs já resolvidos (deduplicados, sem esquema e sem CR) e `hosts/ip_host.tsv` devolve `host:porta` em `ports.txt`. Sem alvo válido, o módulo fica `empty` com o aviso "nenhum alvo resolvível para varredura de portas" e o pipeline segue. Com `ECHO_FORCE_PORTS=true` depois de um proxy fake-IP, a varredura usa os IPs obtidos via DoH.
+
+### Adicionado
+- `.gitattributes` com `eol=lf` para um checkout no Windows não reintroduzir CRLF nos scripts (`/usr/bin/env: 'bash\r'`).
+- `tests/test_port_targets.sh`: geração da lista de alvos e o caso vazio, sem varredura real (mocks e IPs da RFC 5737).
+
 ## [2026.11.2] - 2026-11-26
 
 ### Corrigido

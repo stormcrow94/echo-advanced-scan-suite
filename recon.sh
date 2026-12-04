@@ -11,8 +11,14 @@
 # #############################################################################
 set -uo pipefail
 
-ECHO_VERSION="2026.11.2"
+ECHO_VERSION="2026.12.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -f "${SCRIPT_DIR}/scripts/port_targets.sh" ]]; then
+    printf '%s\n' "scripts/port_targets.sh ausente" >&2
+    exit 1
+fi
+# shellcheck source=scripts/port_targets.sh
+source "${SCRIPT_DIR}/scripts/port_targets.sh"
 
 # Garante que os diretórios usuais de binários Go estejam no PATH
 export PATH="${PATH}:/usr/local/go/bin:${HOME}/go/bin:${HOME}/.local/bin:/opt/go/bin"
@@ -372,6 +378,7 @@ should_run() {
 }
 
 SUBS="${OUT}/subdomains.txt"; RESOLVED="${OUT}/hosts/resolved.txt"; PORTS="${OUT}/hosts/ports.txt"
+PORT_TARGETS="${OUT}/hosts/port_targets.txt"; IP_HOST_MAP="${OUT}/hosts/ip_host.tsv"
 ALIVE="${OUT}/hosts/alive.txt"; URLS="${OUT}/urls.txt"; CRAWL="${OUT}/urls/crawl.txt"
 touch "$SUBS" "$RESOLVED" "$PORTS" "$ALIVE" "$URLS" "$CRAWL"
 in_scope() { grep -aiE "(^|\.)${DOMAIN//./\\.}\$" || true; }
@@ -398,8 +405,6 @@ fi
 if should_run dns dnsx; then
     mod_begin "Resolução DNS"
     timeout 10m dnsx -l "$SUBS" -rl "$RATE" -t 25 -silent -duc -a -aaaa -cname -resp -json -o "$OUT/hosts/dns.json" >/dev/null 2>"$OUT/hosts/dnsx.err"
-    jq -r 'select((.a // []) + (.aaaa // []) | length > 0) | .host' "$OUT/hosts/dns.json" 2>/dev/null | sort -u > "$RESOLVED"
-    n=$(count "$RESOLVED")
     # Redes com proxy transparente "fake-IP" (198.18.0.0/15) devolvem o mesmo IP falso para tudo:
     # varredura de portas e IPs ficam sem sentido nesse ambiente.
     total_a=$(jq -r '.a[]?' "$OUT/hosts/dns.json" 2>/dev/null | wc -l)
@@ -410,39 +415,47 @@ if should_run dns dnsx; then
         warn "Re-resolvendo via DNS-over-HTTPS (${DOH_URL}) para obter os registros reais."
         mv "$OUT/hosts/dns.json" "$OUT/hosts/dns_local.json"
         doh_resolve "$SUBS" > "$OUT/hosts/dns.json"
-        jq -r 'select((.a // []) + (.aaaa // []) | length > 0) | .host' "$OUT/hosts/dns.json" 2>/dev/null | sort -u > "$RESOLVED"
-        n=$(count "$RESOLVED")
     fi
+    # Hosts e IPs saem do JSON já resolvido (esquema, CR e lixo fora). O naabu recebe os IPs.
+    echo_apply_resolution "$OUT/hosts/dns.json" "$RESOLVED" "$PORT_TARGETS" "$IP_HOST_MAP"
+    n=$(count "$RESOLVED")
     if tool_fatal "$OUT/hosts/dnsx.err"; then mod_end dns failed "$(fatal_msg "$OUT/hosts/dnsx.err")"
     elif [[ "$n" -gt 0 ]]; then mod_end dns ok "$n hosts resolvidos"; else mod_end dns empty "nenhum host resolvido"; fi
 else
     [[ -s "$RESOLVED" ]] || cp "$SUBS" "$RESOLVED"
 fi
 
-# 3) Portas (connect scan sem root, limitado por rate e excluindo CDN)
+# 3) Portas (connect scan sem root, limitado por rate e excluindo CDN).
+# O naabu resolve sozinho cada linha de -l. No Docker Desktop essa segunda
+# consulta (UDP/53 público, sem o DNS 127.0.0.11 do container) frequentemente
+# não devolve IP e ele sai com "no valid ipv4 or ipv6 targets". A lista abaixo
+# já traz os IPs do dns.json. Sem alvo válido o módulo avisa e o pipeline segue.
 if enabled ports && [[ "$FAKE_IP_NET" == "true" && "${ECHO_FORCE_PORTS:-false}" != "true" ]]; then
     skip_mod ports "rede com proxy fake-IP (198.18.0.0/15): resultados seriam falsos; use ECHO_FORCE_PORTS=true para forçar"
 elif should_run ports naabu; then
     mod_begin "Portas (top ${TOP_PORTS})"
-    if [[ ! -s "$RESOLVED" ]]; then
-        mod_end ports empty "sem hosts para escanear"
+    echo_apply_resolution "$OUT/hosts/dns.json" "$RESOLVED" "$PORT_TARGETS" "$IP_HOST_MAP"
+    if [[ ! -s "$PORT_TARGETS" ]]; then
+        mod_end ports empty "nenhum alvo resolvível para varredura de portas"
     else
         scan_type="c"; [[ $EUID -eq 0 ]] && scan_type="s"
-        timeout 15m naabu -l "$RESOLVED" -top-ports "$TOP_PORTS" -rate "$RATE" -c 25 -scan-type "$scan_type" \
-            -exclude-cdn -silent -duc -o "$PORTS" >/dev/null 2>"$OUT/hosts/naabu.err"
+        : > "$PORTS"
+        naabu_resolvers=$(echo_naabu_resolver_csv)
+        timeout 15m naabu -l "$PORT_TARGETS" -top-ports "$TOP_PORTS" -rate "$RATE" -c 25 -scan-type "$scan_type" \
+            -exclude-cdn -silent -duc -skip-host-discovery -system-resolver -r "$naabu_resolvers" \
+            -o "$PORTS" >/dev/null 2>"$OUT/hosts/naabu.err" || true
+        [[ -f "$PORTS" ]] || : > "$PORTS"
+        echo_rewrite_port_hosts "$PORTS" "$IP_HOST_MAP"
         # Hosts que "respondem" em quase todas as portas (firewall/WAF/tarpit) geram falsos positivos
         # e multiplicam o tráfego das etapas seguintes: mantemos só 80/443 deles e registramos à parte.
         limit=$(( TOP_PORTS * PORTS_ALLOPEN_PCT / 100 ))
-        awk -F: '{c[$1]++} END {for (h in c) print h"\t"c[h]}' "$PORTS" | awk -F'\t' -v l="$limit" '$2 >= l {print $1}' \
-            | sort > "$OUT/hosts/ports_all_open.txt"
-        if [[ -s "$OUT/hosts/ports_all_open.txt" ]]; then
-            cp "$PORTS" "$OUT/hosts/ports_raw.txt"
-            awk -F: 'NR==FNR {sus[$1]=1; next} !($1 in sus) || $2==80 || $2==443' "$OUT/hosts/ports_all_open.txt" "$OUT/hosts/ports_raw.txt" > "$PORTS"
-        fi
+        echo_filter_all_open "$PORTS" "$OUT/hosts/ports_all_open.txt" "$limit" "$OUT/hosts/ports_raw.txt"
         n=$(count "$PORTS"); na=$(count "$OUT/hosts/ports_all_open.txt")
         extra=""; [[ "$na" -gt 0 ]] && extra=", $na host(s) respondem em ≥${PORTS_ALLOPEN_PCT}% das portas (filtrados p/ 80,443)"
-        if tool_fatal "$OUT/hosts/naabu.err"; then mod_end ports failed "$(fatal_msg "$OUT/hosts/naabu.err")"
-        elif [[ "$n" -gt 0 ]]; then mod_end ports ok "$n host:porta abertos (scan $scan_type$extra)"; else mod_end ports empty "nenhuma porta aberta encontrada"; fi
+        if [[ "$n" -gt 0 ]]; then mod_end ports ok "$n host:porta abertos (scan $scan_type$extra)"
+        elif grep -qa 'no valid ipv4 or ipv6 targets' "$OUT/hosts/naabu.err"; then mod_end ports empty "nenhum alvo resolvível para varredura de portas"
+        elif tool_fatal "$OUT/hosts/naabu.err"; then mod_end ports failed "$(fatal_msg "$OUT/hosts/naabu.err")"
+        else mod_end ports empty "nenhuma porta aberta encontrada"; fi
     fi
 fi
 

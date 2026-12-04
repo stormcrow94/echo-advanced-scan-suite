@@ -55,7 +55,7 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 |---|---|---|---|
 | `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Passive subdomain enumeration (Certificate Transparency + public sources) | No |
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolves A/AAAA/CNAME, keeps only resolvable hosts | DNS only |
-| `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) ports, connect scan without root, CDN-aware | Yes (rate-limited) |
+| `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) ports on already-resolved IPs, connect scan without root, CDN-aware | Yes (rate-limited) |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Live web services, status, title, server, technologies, CDN | Yes |
 | `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificates: expired, self-signed, hostname mismatch, untrusted, legacy TLS | Yes |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | Historical URLs (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | No |
@@ -99,6 +99,37 @@ sudo ./scripts/install.sh        # system packages + pinned tool binaries in /us
 
 Without root: `PREFIX=$HOME/.local SKIP_SYSTEM_PACKAGES=1 ./scripts/install.sh` (install `jq`, `libpcap` and
 `python3-reportlab` yourself). `./recon.sh --install` is a shortcut for the installer.
+
+### Validate on Docker Desktop (Windows)
+
+These commands do not scan third-party domains. The test uses mocks and documentation addresses
+(RFC 5737 `192.0.2.0/24` and `2001:db8::/32`). From PowerShell, at the repo root, on branch `echo-viva`:
+
+```powershell
+docker build -t echo-scanner .
+docker run --rm echo-scanner --version
+docker run --rm echo-scanner -d example.com --dry-run --no-banner
+docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_port_targets.sh
+```
+
+The image entrypoint forwards every argument except `serve` to `recon.sh`, so the test overrides it with
+`--entrypoint bash`. `docker build` is what puts the fix into the image used for real scans; the test
+mounts this branch and checks the target list.
+
+What should pass:
+
+- `hosts/port_targets.txt` contains only IPs (or one sanitized hostname when DNS did not run), with no `http://` and no CR.
+- `ports.txt` is `host:port` again. naabu sees the IP; `hosts/ip_host.tsv` restores the name.
+- With nothing resolvable, module `ports` is `empty`, the warning is `nenhum alvo resolvível para varredura de portas`, and the process exits successfully. Later stages and the report still run.
+
+The API (`echo-api` on `127.0.0.1:8080`, `output/` mounted at `/app/output`) runs the same `recon.sh`. After a
+scan you are authorized to run, open `status.json`: `ports` must be `ok` or `empty`, never `failed` with
+`no valid ipv4 or ipv6 targets`. The list handed to naabu is `hosts/port_targets.txt`.
+
+On Windows, `.gitattributes` forces `eol=lf` for text files. Without that, a CRLF checkout breaks the
+container (`/usr/bin/env: 'bash\r'`).
+
+Without Docker, on a machine that has `jq` and `bash`: `bash tests/test_port_targets.sh`.
 
 ## Usage
 
@@ -207,6 +238,8 @@ output/recon-example.com-2026-11-25-120000/
 ├── hosts/
 │   ├── dns.json             # dnsx JSON (A/AAAA/CNAME)
 │   ├── resolved.txt         # resolvable hosts
+│   ├── port_targets.txt     # IPs (or sanitized hosts) passed to naabu
+│   ├── ip_host.tsv          # IP and host, used to rewrite output as host:port
 │   ├── ports.txt            # host:port open (after all-open filter)
 │   ├── ports_all_open.txt   # hosts answering on ≥80% of ports (firewall/WAF/tarpit)
 │   ├── httpx.json           # web probe details
@@ -248,6 +281,7 @@ Environment variables (CLI flags take precedence): `ECHO_OUTPUT_DIR`, `ECHO_PROF
 | `httpx` module skipped: *"ausente ou é o httpx do Python"* | The Python `httpx` CLI shadows ProjectDiscovery's. Install PD httpx (`scripts/install.sh`) and put it first in `PATH` |
 | Every host shows all ports open | A firewall/WAF/tarpit answers every SYN. ECHO trims those hosts to 80/443 and lists them in `hosts/ports_all_open.txt` |
 | *"proxy fake-IP (198.18.0.0/15)"* and `ports` skipped | Your network resolves everything to a transparent proxy (common in sandboxes/VPN clients). ECHO re-resolves hosts via DoH, but ports cannot be trusted there: run from a normal network or set `ECHO_FORCE_PORTS=true` |
+| `ports` shows `no valid ipv4 or ipv6 targets` | naabu could not turn the input list into IPs. As of rev 2026.12.0 the stage sends the IPs already resolved (`hosts/port_targets.txt`). If there is really no target, the module is `empty` with the warning "nenhum alvo resolvível para varredura de portas" and the scan continues. Rebuild the image (`docker build -t echo-scanner .`) |
 | `subdomains` shows `crt.sh:0` | crt.sh is often overloaded (HTTP 502). ECHO retries 4×; other sources still run |
 | Few subdomains | Add API keys to `~/.config/subfinder/provider-config.yaml` |
 | No PDF, only JSON | `reportlab` missing: `apt install python3-reportlab` (or `pip install --user reportlab`) |
@@ -257,8 +291,9 @@ Environment variables (CLI flags take precedence): `ECHO_OUTPUT_DIR`, `ECHO_PROF
 ## Contributing
 
 1. Create a branch, keep changes focused, and update `CHANGELOG.md`.
-2. Run the same checks as CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh`, `go vet ./api && go test ./api`,
-   `ruff check report tests`, and `python3 tests/make_fixture.py /tmp/fx && python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both`.
+2. Run the same checks as CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh`,
+   `bash tests/test_port_targets.sh`, `go vet ./api && go test ./api`, `ruff check report tests`, and
+   `python3 tests/make_fixture.py /tmp/fx && python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both`.
 3. To bump a tool, edit `scripts/versions.env`, rebuild the image and run a scan against a domain you own.
 4. Use `example.com` (and RFC 5737 IPs) in docs, tests and samples — never real client data.
 
