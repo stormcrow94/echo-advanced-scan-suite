@@ -1,0 +1,40 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$id": "https://github.com/stormcrow94/echo-advanced-scan-suite/blob/echo-viva/docs/schemas/raio-x-fase-b-1.0.schema.json",
+  "title": "Raio-X de Exposição — fase B (relatório inicial)",
+  "type": "object",
+  "required": ["schema", "schema_version", "phase", "domain", "generated_at", "status", "profile", "product", "modules"],
+  "properties": {
+    "schema": {"const": "echo-raio-x"},
+    "schema_version": {"const": "1.0"},
+    "phase": {"const": "b"},
+    "domain": {"type": "string", "minLength": 1},
+    "generated_at": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(Z|[+-][0-9]{2}:[0-9]{2})$"},
+    "status": {"enum": ["running", "complete", "failed"]},
+    "profile": {"type": "string"},
+    "product": {"const": "RAIO-X DE EXPOSIÇÃO — ECHO"},
+    "modules": {"type": "object", "additionalProperties": {"enum": ["ok", "empty", "skipped", "failed"]}},
+    "attack_surface": {"type": "object"},
+    "summary": {"type": "object"},
+    "summary_table": {"type": "array"},
+    "applications": {"type": "array"},
+    "findings_preview": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["visible", "hidden_count", "hidden_label"],
+      "properties": {
+        "visible": {"type": "array", "maxItems": 3},
+        "hidden_count": {"type": "integer", "minimum": 0},
+        "hidden_label": {"type": "string", "pattern": "^(\\+[1-9][0-9]* achados ocultos)?$"}
+      }
+    },
+    "certificates": {"type": "array"},
+    "ssl_diagnosis": {"type": "object"},
+    "credentials": {"type": "object"},
+    "email": {"type": "object"},
+    "http_headers": {"type": "array"},
+    "lookalikes": {"type": "object"},
+    "post_quantum": {"type": "object"},
+    "conclusion": {"type": "object"}
+  }
+}
