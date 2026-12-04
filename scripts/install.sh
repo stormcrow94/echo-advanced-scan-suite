@@ -36,12 +36,12 @@ install_system_packages() {
         log "Instalando pacotes (apt)"
         $SUDO env DEBIAN_FRONTEND=noninteractive apt-get update -qq
         $SUDO env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq --no-install-recommends \
-            ca-certificates tzdata curl unzip git jq libpcap0.8 python3 python3-pip python3-venv python3-reportlab fonts-dejavu-core \
+            ca-certificates tzdata curl unzip git jq libpcap0.8 python3 python3-pip python3-venv python3-reportlab fonts-dejavu-core openssh-client \
             perl libnet-ssleay-perl libio-socket-ssl-perl libjson-perl libxml-writer-perl
     elif command -v dnf >/dev/null 2>&1; then
         log "Instalando pacotes (dnf)"
         $SUDO dnf install -y -q epel-release >/dev/null 2>&1 || true
-        $SUDO dnf install -y -q ca-certificates tzdata curl unzip git jq libpcap python3 python3-pip python3-venv python3-reportlab \
+        $SUDO dnf install -y -q ca-certificates tzdata curl unzip git jq libpcap python3 python3-pip python3-venv python3-reportlab openssh-clients \
             dejavu-sans-fonts dejavu-sans-mono-fonts perl perl-Net-SSLeay perl-IO-Socket-SSL perl-JSON perl-XML-Writer \
             || log "Alguns pacotes opcionais não estão disponíveis; verifique com ./recon.sh --check-deps"
     else
@@ -109,6 +109,22 @@ install_waymore() {
     fi
 }
 
+# Sem o binário, a fase B usa um gerador interno e só reporta quem resolve no DNS.
+install_dnstwist() {
+    local venv="${OPT}/venv"
+    log "  dnstwist ${DNSTWIST_VERSION} (opcional)"
+    if [[ ! -x "${venv}/bin/pip" ]]; then
+        python3 -c "import venv" >/dev/null 2>&1 || { log "python3-venv ausente; dnstwist fica de fora"; return 0; }
+        $SUDO python3 -m venv "$venv" || { log "venv não criado; dnstwist fica de fora"; return 0; }
+    fi
+    if $SUDO "${venv}/bin/pip" install --quiet "dnstwist==${DNSTWIST_VERSION}"; then
+        $SUDO chmod -R a+rX "$venv"
+        $SUDO ln -sfn "${venv}/bin/dnstwist" "${BIN}/dnstwist" || true
+    else
+        log "dnstwist opcional não instalado; domínios parecidos usam o gerador interno"
+    fi
+}
+
 install_tools() {
     $SUDO mkdir -p "$BIN" "$OPT"
     log "Ferramentas ProjectDiscovery / waymore / findomain (${ARCH})"
@@ -118,6 +134,7 @@ install_tools() {
         gh_zip "projectdiscovery/${t}" "v${v}" "${t}_${v}_linux_${ARCH}.zip" "$t"
     done
     install_waymore
+    install_dnstwist
     local fd_asset="findomain-linux.zip"; [[ "$ARCH" == "arm64" ]] && fd_asset="findomain-aarch64.zip"
     gh_zip Findomain/Findomain "${FINDOMAIN_VERSION}" "$fd_asset" findomain
 

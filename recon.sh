@@ -11,8 +11,14 @@
 # #############################################################################
 set -uo pipefail
 
-ECHO_VERSION="2026.11.2"
+ECHO_VERSION="2026.12.0"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+if [[ ! -f "${SCRIPT_DIR}/scripts/port_targets.sh" ]]; then
+    printf '%s\n' "scripts/port_targets.sh ausente" >&2
+    exit 1
+fi
+# shellcheck source=scripts/port_targets.sh
+source "${SCRIPT_DIR}/scripts/port_targets.sh"
 
 # Garante que os diretórios usuais de binários Go estejam no PATH
 export PATH="${PATH}:/usr/local/go/bin:${HOME}/go/bin:${HOME}/.local/bin:/opt/go/bin"
@@ -62,12 +68,12 @@ Uso: $(basename "$0") -d <DOMÍNIO> [opções]
 Alvo e execução:
   -d, --domain DOMÍNIO       Domínio alvo (obrigatório para scan)
   -o, --output DIR           Diretório raiz de saída (padrão: \$ECHO_OUTPUT_DIR ou ./output)
-  -p, --profile PERFIL       passive | standard | deep   (padrão: standard)
+  -p, --profile PERFIL       quick | passive | standard | deep   (padrão: standard)
   -m, --modules LISTA        Lista de módulos (substitui o perfil). Ex: subdomains,dns,web
       --skip LISTA           Módulos a pular. Ex: --skip ports,nuclei
       --rate N               Limite global de requisições/s ao alvo (padrão: 50)
       --top-ports N          Portas do naabu: 100 ou 1000 (padrão: perfil)
-      --max-minutes N        Orçamento de tempo total; módulos restantes são pulados (padrão: 60)
+      --max-minutes N        Orçamento de tempo total; módulos restantes são pulados (padrão: 60, 5 no quick)
       --zap                  Habilita ZAP baseline (somente perfil deep, requer zap-baseline.py)
       --dry-run              Mostra o plano de execução sem enviar tráfego
       --check-deps           Verifica as ferramentas instaladas e sai
@@ -77,6 +83,9 @@ Alvo e execução:
 Relatório:
       --report-lang LANG     en | pt-BR | both  (padrão: pt-BR)
       --format FMT           pdf | json | both | none  (padrão: both)
+      --raio-x FASE          auto | quick | initial | full | off  (padrão: auto)
+                             auto: quick→A, standard→B, deep→C, passive→off
+                             --report é atalho da mesma opção e não troca o --format
       --report-dir DIR       Onde gravar os relatórios (padrão: <scan>/report)
       --report-title TEXTO   Título personalizado
       --client NOME          Nome do cliente / organização
@@ -89,9 +98,14 @@ Outros:
 
 Módulos: ${ALL_MODULES[*]}
 Perfis:
+  quick     só handshake TLS e GET simples no apex, mais crt.sh, DNS, InternetDB,
+            DeHashed (contagem) e reputação. Sem crawling, portas, nuclei, nikto ou ZAP.
+            Meta de poucos minutos (padrão --max-minutes 5). Grava a fase A.
   passive   subdomains, dns, urls (fontes de terceiros + DNS; não toca HTTP do alvo)
-  standard  + ports (top 100), web, tls, crawl, js, nuclei (templates não intrusivos)
-  deep      + ports (top 1000), nuclei recommended (sem dos/fuzz/brute), nikto, zap*
+  standard  + ports (top 100), web, tls, crawl, js, nuclei (templates não intrusivos).
+            Padrão do produto. Grava a fase B (relatório inicial).
+  deep      + ports (top 1000), nuclei recommended (sem dos/fuzz/brute), nikto, zap*.
+            Grava a fase C (export para o LUCID, sem chamar o LUCID).
 
 Exemplos:
   $(basename "$0") -d example.com
@@ -101,8 +115,10 @@ USAGE
 }
 
 # === MÓDULOS E PERFIS ===
-ALL_MODULES=(subdomains dns ports web tls urls crawl js nuclei nikto zap)
+ALL_MODULES=(raiox subdomains dns ports web tls urls crawl js nuclei nikto zap)
 # shellcheck disable=SC2034  # lidas via expansão indireta ${!profile_var}
+PROFILE_quick="raiox"
+# shellcheck disable=SC2034
 PROFILE_passive="subdomains dns urls"
 # shellcheck disable=SC2034
 PROFILE_standard="subdomains dns ports web tls urls crawl js nuclei"
@@ -117,7 +133,13 @@ MODULES_OVERRIDE=""
 SKIP_MODULES=""
 RATE="${ECHO_RATE:-50}"
 TOP_PORTS="${ECHO_TOP_PORTS:-}"
-MAX_SCAN_MINUTES="${MAX_SCAN_MINUTES:-60}"
+if [[ -n "${MAX_SCAN_MINUTES+x}" ]]; then
+    MAX_MINUTES_EXPLICIT=true
+else
+    MAX_MINUTES_EXPLICIT=false
+    MAX_SCAN_MINUTES=60
+fi
+RAIOX_PHASE="${ECHO_RAIOX:-auto}"
 NIKTO_MAX_HOSTS="${NIKTO_MAX_HOSTS:-5}"
 ZAP_MAX_HOSTS="${ZAP_MAX_HOSTS:-3}"
 ZAP_BASELINE_ENABLED="${ZAP_BASELINE_ENABLED:-false}"
@@ -149,7 +171,8 @@ while [[ $# -gt 0 ]]; do
         --skip)           need_arg "$1" "${2:-}"; SKIP_MODULES="$2"; shift 2 ;;
         --rate)           need_arg "$1" "${2:-}"; RATE="$2"; shift 2 ;;
         --top-ports)      need_arg "$1" "${2:-}"; TOP_PORTS="$2"; shift 2 ;;
-        --max-minutes)    need_arg "$1" "${2:-}"; MAX_SCAN_MINUTES="$2"; shift 2 ;;
+        --max-minutes)    need_arg "$1" "${2:-}"; MAX_SCAN_MINUTES="$2"; MAX_MINUTES_EXPLICIT=true; shift 2 ;;
+        --raio-x|--report) need_arg "$1" "${2:-}"; RAIOX_PHASE="$2"; shift 2 ;;
         --zap)            ZAP_BASELINE_ENABLED=true; shift ;;
         --dry-run)        DRY_RUN=true; shift ;;
         --check-deps)     ACTION="check"; shift ;;
@@ -232,11 +255,29 @@ DOMAIN_RE='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
 [[ ${#DOMAIN} -le 253 && "$DOMAIN" =~ $DOMAIN_RE ]] || die "Domínio inválido: '$DOMAIN'"
 [[ "$RATE" =~ ^[0-9]+$ && "$RATE" -ge 1 ]] || die "--rate deve ser inteiro >= 1"
 [[ "$MAX_SCAN_MINUTES" =~ ^[0-9]+$ ]] || die "--max-minutes deve ser inteiro"
-case "$PROFILE" in passive|standard|deep) ;; *) die "Perfil inválido: $PROFILE (passive|standard|deep)";; esac
+case "$PROFILE" in quick|passive|standard|deep) ;; *) die "Perfil inválido: $PROFILE (quick|passive|standard|deep)";; esac
 case "$REPORT_LANG" in en|pt-BR|both) ;; pt|pt-br|ptbr) REPORT_LANG="pt-BR" ;; *) die "--report-lang inválido: $REPORT_LANG (en|pt-BR|both)";; esac
 case "$REPORT_FORMAT" in pdf|json|both|none) ;; *) die "--format inválido: $REPORT_FORMAT (pdf|json|both|none)";; esac
 if [[ -z "$TOP_PORTS" ]]; then [[ "$PROFILE" == "deep" ]] && TOP_PORTS=1000 || TOP_PORTS=100; fi
 case "$TOP_PORTS" in 100|1000) ;; *) die "--top-ports deve ser 100 ou 1000";; esac
+if [[ "$PROFILE" == "quick" && "$MAX_MINUTES_EXPLICIT" == "false" ]]; then
+    MAX_SCAN_MINUTES=5
+fi
+case "$RAIOX_PHASE" in
+    auto)
+        case "$PROFILE" in
+            quick) RESOLVED_RAIOX=quick ;;
+            standard) RESOLVED_RAIOX=initial ;;
+            deep) RESOLVED_RAIOX=full ;;
+            *) RESOLVED_RAIOX=off ;;
+        esac
+        ;;
+    a|quick) RESOLVED_RAIOX=quick ;;
+    b|initial) RESOLVED_RAIOX=initial ;;
+    c|full) RESOLVED_RAIOX=full ;;
+    off) RESOLVED_RAIOX=off ;;
+    *) die "--raio-x inválido: $RAIOX_PHASE (auto|quick|initial|full|off)" ;;
+esac
 [[ -z "$REPORT_LOGO" || -f "$REPORT_LOGO" ]] || die "Logo não encontrado: $REPORT_LOGO"
 if [[ -n "$SCAN_ID" ]]; then
     [[ "$SCAN_ID" =~ ^recon-[a-z0-9.-]+-[0-9]{4}-[0-9]{2}-[0-9]{2}(-[0-9]{6})?(-n[0-9]+)?$ ]] || die "--scan-id inválido"
@@ -267,6 +308,7 @@ if [[ "$DRY_RUN" == "true" ]]; then
     printf '  Módulos:   '; for m in "${ALL_MODULES[@]}"; do enabled "$m" && printf ' %s' "$m"; done; echo
     echo "  Saída:      ${OUTPUT_ROOT}/recon-${DOMAIN}-<data>-<hora>/"
     echo "  Relatório:  formato=${REPORT_FORMAT} idioma=${REPORT_LANG}"
+    echo "  Raio-X:     ${RESOLVED_RAIOX}"
     check_deps || true
     exit 0
 fi
@@ -296,9 +338,9 @@ write_status() {
     jq -n --arg id "$SCAN_ID" --arg domain "$DOMAIN" --arg profile "$PROFILE" \
           --arg started "$STARTED_AT" --arg finished "$finished" --arg status "$CURRENT_STATUS" \
           --arg error "$ERROR_REASON" --arg version "$ECHO_VERSION" --argjson modules "$mods" \
-          --argjson rate "$RATE" --argjson top "$TOP_PORTS" \
+          --argjson rate "$RATE" --argjson top "$TOP_PORTS" --arg raiox "$RESOLVED_RAIOX" \
         '{id:$id, domain:$domain, profile:$profile, version:$version, rate_limit:$rate, top_ports:$top,
-          started_at:$started, status:$status, modules:$modules}
+          raio_x:$raiox, started_at:$started, status:$status, modules:$modules}
          + (if $finished != "" then {finished_at:$finished} else {} end)
          + (if $error != "" then {error:$error} else {} end)' > "${STATUS_FILE}.tmp" && mv "${STATUS_FILE}.tmp" "$STATUS_FILE"
 }
@@ -371,7 +413,38 @@ should_run() {
     return 0
 }
 
+run_raiox() {
+    local letter="$1"
+    [[ "$letter" == "off" ]] && return 0
+    python3 "${SCRIPT_DIR}/report/raiox_cli.py" \
+        --phase "$letter" \
+        --domain "$DOMAIN" \
+        --scan-dir "$OUT" \
+        --cache-dir "${ECHO_CACHE_DIR:-${OUTPUT_ROOT}/.cache}" \
+        --catalog "${SCRIPT_DIR}/report/viva_catalog.json" \
+        --profile "$PROFILE"
+}
+
+# Fase A (perfil quick): o JSON é republicado a cada módulo, com status running.
+if enabled raiox; then
+    if [[ "$RESOLVED_RAIOX" != "quick" ]]; then
+        skip_mod raiox "fase resolvida é ${RESOLVED_RAIOX}; o módulo raiox só grava a fase A"
+    elif ! command -v python3 >/dev/null 2>&1; then
+        skip_mod raiox "python3 ausente"
+    elif ! budget_left; then
+        skip_mod raiox "orçamento de tempo (${MAX_SCAN_MINUTES} min) esgotado"
+    else
+        mod_begin "Raio-X rápido (fase A)"
+        if run_raiox a; then
+            mod_end raiox ok "fase A em ${OUT}/raio-x.json"
+        else
+            mod_end raiox failed "não foi possível gravar a fase A"
+        fi
+    fi
+fi
+
 SUBS="${OUT}/subdomains.txt"; RESOLVED="${OUT}/hosts/resolved.txt"; PORTS="${OUT}/hosts/ports.txt"
+PORT_TARGETS="${OUT}/hosts/port_targets.txt"; IP_HOST_MAP="${OUT}/hosts/ip_host.tsv"
 ALIVE="${OUT}/hosts/alive.txt"; URLS="${OUT}/urls.txt"; CRAWL="${OUT}/urls/crawl.txt"
 touch "$SUBS" "$RESOLVED" "$PORTS" "$ALIVE" "$URLS" "$CRAWL"
 in_scope() { grep -aiE "(^|\.)${DOMAIN//./\\.}\$" || true; }
@@ -398,8 +471,6 @@ fi
 if should_run dns dnsx; then
     mod_begin "Resolução DNS"
     timeout 10m dnsx -l "$SUBS" -rl "$RATE" -t 25 -silent -duc -a -aaaa -cname -resp -json -o "$OUT/hosts/dns.json" >/dev/null 2>"$OUT/hosts/dnsx.err"
-    jq -r 'select((.a // []) + (.aaaa // []) | length > 0) | .host' "$OUT/hosts/dns.json" 2>/dev/null | sort -u > "$RESOLVED"
-    n=$(count "$RESOLVED")
     # Redes com proxy transparente "fake-IP" (198.18.0.0/15) devolvem o mesmo IP falso para tudo:
     # varredura de portas e IPs ficam sem sentido nesse ambiente.
     total_a=$(jq -r '.a[]?' "$OUT/hosts/dns.json" 2>/dev/null | wc -l)
@@ -410,39 +481,47 @@ if should_run dns dnsx; then
         warn "Re-resolvendo via DNS-over-HTTPS (${DOH_URL}) para obter os registros reais."
         mv "$OUT/hosts/dns.json" "$OUT/hosts/dns_local.json"
         doh_resolve "$SUBS" > "$OUT/hosts/dns.json"
-        jq -r 'select((.a // []) + (.aaaa // []) | length > 0) | .host' "$OUT/hosts/dns.json" 2>/dev/null | sort -u > "$RESOLVED"
-        n=$(count "$RESOLVED")
     fi
+    # Hosts e IPs saem do JSON já resolvido (esquema, CR e lixo fora). O naabu recebe os IPs.
+    echo_apply_resolution "$OUT/hosts/dns.json" "$RESOLVED" "$PORT_TARGETS" "$IP_HOST_MAP"
+    n=$(count "$RESOLVED")
     if tool_fatal "$OUT/hosts/dnsx.err"; then mod_end dns failed "$(fatal_msg "$OUT/hosts/dnsx.err")"
     elif [[ "$n" -gt 0 ]]; then mod_end dns ok "$n hosts resolvidos"; else mod_end dns empty "nenhum host resolvido"; fi
 else
     [[ -s "$RESOLVED" ]] || cp "$SUBS" "$RESOLVED"
 fi
 
-# 3) Portas (connect scan sem root, limitado por rate e excluindo CDN)
+# 3) Portas (connect scan sem root, limitado por rate e excluindo CDN).
+# O naabu resolve sozinho cada linha de -l. No Docker Desktop essa segunda
+# consulta (UDP/53 público, sem o DNS 127.0.0.11 do container) frequentemente
+# não devolve IP e ele sai com "no valid ipv4 or ipv6 targets". A lista abaixo
+# já traz os IPs do dns.json. Sem alvo válido o módulo avisa e o pipeline segue.
 if enabled ports && [[ "$FAKE_IP_NET" == "true" && "${ECHO_FORCE_PORTS:-false}" != "true" ]]; then
     skip_mod ports "rede com proxy fake-IP (198.18.0.0/15): resultados seriam falsos; use ECHO_FORCE_PORTS=true para forçar"
 elif should_run ports naabu; then
     mod_begin "Portas (top ${TOP_PORTS})"
-    if [[ ! -s "$RESOLVED" ]]; then
-        mod_end ports empty "sem hosts para escanear"
+    echo_apply_resolution "$OUT/hosts/dns.json" "$RESOLVED" "$PORT_TARGETS" "$IP_HOST_MAP"
+    if [[ ! -s "$PORT_TARGETS" ]]; then
+        mod_end ports empty "nenhum alvo resolvível para varredura de portas"
     else
         scan_type="c"; [[ $EUID -eq 0 ]] && scan_type="s"
-        timeout 15m naabu -l "$RESOLVED" -top-ports "$TOP_PORTS" -rate "$RATE" -c 25 -scan-type "$scan_type" \
-            -exclude-cdn -silent -duc -o "$PORTS" >/dev/null 2>"$OUT/hosts/naabu.err"
+        : > "$PORTS"
+        naabu_resolvers=$(echo_naabu_resolver_csv)
+        timeout 15m naabu -l "$PORT_TARGETS" -top-ports "$TOP_PORTS" -rate "$RATE" -c 25 -scan-type "$scan_type" \
+            -exclude-cdn -silent -duc -skip-host-discovery -system-resolver -r "$naabu_resolvers" \
+            -o "$PORTS" >/dev/null 2>"$OUT/hosts/naabu.err" || true
+        [[ -f "$PORTS" ]] || : > "$PORTS"
+        echo_rewrite_port_hosts "$PORTS" "$IP_HOST_MAP"
         # Hosts que "respondem" em quase todas as portas (firewall/WAF/tarpit) geram falsos positivos
         # e multiplicam o tráfego das etapas seguintes: mantemos só 80/443 deles e registramos à parte.
         limit=$(( TOP_PORTS * PORTS_ALLOPEN_PCT / 100 ))
-        awk -F: '{c[$1]++} END {for (h in c) print h"\t"c[h]}' "$PORTS" | awk -F'\t' -v l="$limit" '$2 >= l {print $1}' \
-            | sort > "$OUT/hosts/ports_all_open.txt"
-        if [[ -s "$OUT/hosts/ports_all_open.txt" ]]; then
-            cp "$PORTS" "$OUT/hosts/ports_raw.txt"
-            awk -F: 'NR==FNR {sus[$1]=1; next} !($1 in sus) || $2==80 || $2==443' "$OUT/hosts/ports_all_open.txt" "$OUT/hosts/ports_raw.txt" > "$PORTS"
-        fi
+        echo_filter_all_open "$PORTS" "$OUT/hosts/ports_all_open.txt" "$limit" "$OUT/hosts/ports_raw.txt"
         n=$(count "$PORTS"); na=$(count "$OUT/hosts/ports_all_open.txt")
         extra=""; [[ "$na" -gt 0 ]] && extra=", $na host(s) respondem em ≥${PORTS_ALLOPEN_PCT}% das portas (filtrados p/ 80,443)"
-        if tool_fatal "$OUT/hosts/naabu.err"; then mod_end ports failed "$(fatal_msg "$OUT/hosts/naabu.err")"
-        elif [[ "$n" -gt 0 ]]; then mod_end ports ok "$n host:porta abertos (scan $scan_type$extra)"; else mod_end ports empty "nenhuma porta aberta encontrada"; fi
+        if [[ "$n" -gt 0 ]]; then mod_end ports ok "$n host:porta abertos (scan $scan_type$extra)"
+        elif grep -qa 'no valid ipv4 or ipv6 targets' "$OUT/hosts/naabu.err"; then mod_end ports empty "nenhum alvo resolvível para varredura de portas"
+        elif tool_fatal "$OUT/hosts/naabu.err"; then mod_end ports failed "$(fatal_msg "$OUT/hosts/naabu.err")"
+        else mod_end ports empty "nenhuma porta aberta encontrada"; fi
     fi
 fi
 
@@ -618,6 +697,18 @@ if enabled zap; then
         mod_end zap ok "$c host(s) analisados"
     else
         skip_mod zap "zap-baseline.py ausente ou orçamento esgotado"
+    fi
+fi
+
+# Fases B e C reaproveitam o scan e o cache do domínio. Não repetem o DeHashed.
+if [[ "$RESOLVED_RAIOX" == "initial" || "$RESOLVED_RAIOX" == "full" ]]; then
+    section "Raio-X"
+    raiox_letter="b"
+    [[ "$RESOLVED_RAIOX" == "full" ]] && raiox_letter="c"
+    if run_raiox "$raiox_letter"; then
+        ok "Raio-X fase ${raiox_letter} em ${OUT}/raio-x.json"
+    else
+        warn "Raio-X fase ${raiox_letter} não foi gerado (dados brutos preservados)"
     fi
 fi
 

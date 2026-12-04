@@ -15,7 +15,16 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: ShellCheck
-        run: shellcheck -x recon.sh entrypoint.sh scripts/install.sh
+        run: shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh scripts/build_openssl.sh tests/test_port_targets.sh tests/test_quick_profile.sh
+
+      - name: Port targets (no live scan)
+        run: |
+          if ! command -v jq >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y -qq jq
+          fi
+          bash tests/test_port_targets.sh
+          bash tests/test_quick_profile.sh
 
       - uses: actions/setup-go@v5
         with:
@@ -32,8 +41,9 @@ jobs:
           python-version: "3.12"
       - name: Ruff + report smoke test
         run: |
-          pip install ruff reportlab pillow
+          pip install ruff reportlab pillow jsonschema
           ruff check report/ tests/
+          python3 -m unittest discover -s tests -p 'test_*.py'
           python3 tests/make_fixture.py /tmp/fx
           python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both --format both
           python3 -c "import json; d=json.load(open('/tmp/fx/recon-example.com-2026-11-25-120000/report/report-en.json')); assert d['schema']=='echo-report' and d['summary']['findings_total']>0"
@@ -52,3 +62,6 @@ jobs:
         run: |
           docker run --rm echo-scanner:ci --version
           docker run --rm echo-scanner:ci --check-deps --no-banner
+          docker run --rm --entrypoint /opt/openssl/bin/openssl echo-scanner:ci version | grep -q 'OpenSSL 3.5'
+          groups="$(docker run --rm --entrypoint /opt/openssl/bin/openssl echo-scanner:ci list -tls1_3 -tls-groups)"
+          printf '%s\n' "$groups" | grep -q X25519MLKEM768

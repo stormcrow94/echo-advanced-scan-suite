@@ -34,7 +34,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 
 - **Recon passivo + ativo leve** em um comando, com **limite global de taxa** (`--rate`, padrão 50 req/s) e
   **orçamento de tempo** total (`--max-minutes`).
-- **Três perfis** (`passive`, `standard`, `deep`) e `--modules` / `--skip` para controle fino.
+- **Quatro perfis** (`quick`, `passive`, `standard`, `deep`) e `--modules` / `--skip` para controle fino. O `standard` continua sendo o padrão.
 - **Seguro por padrão**: o Nuclei roda pastas de templates não intrusivos, com tags de DoS, fuzzing, força bruta e
   credenciais padrão excluídas; não há módulos de exploração.
 - **Resiliente**: ferramenta ausente só pula o módulo dela; cada módulo grava `ok / empty / skipped / failed` no
@@ -55,7 +55,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 |---|---|---|---|
 | `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Enumeração passiva de subdomínios (Certificate Transparency + fontes públicas) | Não |
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolve A/AAAA/CNAME e mantém só hosts resolvíveis | Só DNS |
-| `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) portas, connect scan sem root, ciente de CDN | Sim (com limite) |
+| `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) portas nos IPs já resolvidos, connect scan sem root, ciente de CDN | Sim (com limite) |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN | Sim |
 | `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificados: expirado, autoassinado, nome divergente, não confiável, TLS legado | Sim |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | URLs históricas (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | Não |
@@ -64,14 +64,18 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Templates de misconfiguration, exposições, painéis, takeover, SSL e DNS (low+); o deep adiciona o profile `recommended` e info | Sim |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Verificações do servidor web (só deep, sem testes de DoS, tempo limitado) | Sim |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Scan passivo baseline (deep + `--zap`, requer `zap-baseline.py`) | Sim |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | JSON da fase A no perfil quick. Handshake TLS e um GET no apex | Handshake + um GET |
 
 ## Perfis
 
 | Perfil | Módulos | Quando usar |
 |---|---|---|
+| `quick` | Handshake TLS e um GET no apex, mais crt.sh, DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Demonstração de pré-venda / Raio-X rápido. Poucos minutos; `--max-minutes` padrão 5 |
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
 | `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
+
+O `standard` continua sendo o padrão. O `quick` é o perfil de pré-venda e grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim. O `standard` também grava a fase B (relatório inicial) e o `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). As fases B e C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h) e não repetem as até duas buscas do DeHashed. O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requisitos
 
@@ -100,6 +104,37 @@ sudo ./scripts/install.sh        # pacotes do sistema + binários fixados em /us
 Sem root: `PREFIX=$HOME/.local SKIP_SYSTEM_PACKAGES=1 ./scripts/install.sh` (instale `jq`, `libpcap` e
 `python3-reportlab` por conta própria). `./recon.sh --install` é um atalho para o instalador.
 
+### Validar no Docker Desktop (Windows)
+
+Estes comandos não varrem domínios de terceiros. O teste usa mocks e endereços de documentação
+(RFC 5737 `192.0.2.0/24` e `2001:db8::/32`). No PowerShell, na raiz do repositório, na branch `echo-viva`:
+
+```powershell
+docker build -t echo-scanner .
+docker run --rm echo-scanner --version
+docker run --rm echo-scanner -d example.com --dry-run --no-banner
+docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_port_targets.sh
+```
+
+A imagem usa `entrypoint.sh`, que manda qualquer argumento (exceto `serve`) para `recon.sh`. O teste
+precisa de `--entrypoint bash` para rodar o script direto. O `docker build` é o que coloca a correção
+dentro da imagem usada nos scans de verdade; o teste monta o código da branch e confere a lista de alvos.
+
+O que precisa passar:
+
+- `hosts/port_targets.txt` só tem IPs (ou um host sanitizado, se não houve DNS), sem `http://` e sem CR.
+- `ports.txt` volta como `host:porta`. O naabu vê o IP; `hosts/ip_host.tsv` restaura o nome.
+- Sem alvo resolvível, o módulo `ports` fica `empty`, com o aviso `nenhum alvo resolvível para varredura de portas`, e o processo termina com sucesso. As etapas seguintes e o relatório continuam.
+
+A API (`echo-api` em `127.0.0.1:8080`, com `output/` em `/app/output`) chama o mesmo `recon.sh`. Depois de um
+scan que você tem autorização para fazer, abra o `status.json`: `ports` deve ser `ok` ou `empty`, nunca
+`failed` com `no valid ipv4 or ipv6 targets`. A lista entregue ao naabu fica em `hosts/port_targets.txt`.
+
+No Windows, o `.gitattributes` força `eol=lf` nos textos. Sem isso, um checkout com CRLF quebra o container
+(`/usr/bin/env: 'bash\r'`).
+
+Sem Docker, na mesma máquina em que o repositório está (com `jq` e `bash`): `bash tests/test_port_targets.sh`.
+
 ## Uso
 
 ```bash
@@ -126,12 +161,13 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 |---|---|---|
 | `-d, --domain` | — | Domínio alvo (obrigatório) |
 | `-o, --output DIR` | `$ECHO_OUTPUT_DIR`, `/app/output` (Docker) ou `./output` | Diretório raiz de saída |
-| `-p, --profile` | `standard` | `passive`, `standard`, `deep` |
+| `-p, --profile` | `standard` | `quick`, `passive`, `standard`, `deep` |
 | `-m, --modules LISTA` | do perfil | Módulos separados por vírgula (substitui o perfil) |
 | `--skip LISTA` | — | Módulos a pular |
 | `--rate N` | `50` | Requisições/s ao alvo (dnsx, naabu, httpx, katana, nuclei) |
 | `--top-ports N` | 100 / 1000 (deep) | `100` ou `1000` |
-| `--max-minutes N` | `60` | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
+| `--max-minutes N` | `60` (`5` no `quick`) | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
+| `--raio-x` | `auto` | `quick` (fase A), `initial` (fase B), `full` (fase C) ou `off`. `auto` segue o perfil |
 | `--zap` | desligado | Habilita ZAP baseline (perfil deep) |
 | `--dry-run` | — | Mostra o plano e as dependências, sem enviar tráfego |
 | `--check-deps` | — | Verifica as ferramentas e sai |
@@ -206,6 +242,8 @@ output/recon-example.com-2026-11-25-120000/
 ├── hosts/
 │   ├── dns.json             # JSON do dnsx (A/AAAA/CNAME)
 │   ├── resolved.txt         # hosts resolvíveis
+│   ├── port_targets.txt     # IPs (ou hosts sanitizados) entregues ao naabu
+│   ├── ip_host.tsv          # IP e host, para regravar a saída como host:porta
 │   ├── ports.txt            # host:porta abertos (após o filtro de "tudo aberto")
 │   ├── ports_all_open.txt   # hosts que respondem em ≥80% das portas (firewall/WAF/tarpit)
 │   ├── httpx.json           # detalhes da sondagem web
@@ -247,6 +285,7 @@ Variáveis de ambiente (as flags da CLI têm prioridade): `ECHO_OUTPUT_DIR`, `EC
 | Módulo `web` pulado: *"ausente ou é o httpx do Python"* | O CLI `httpx` do Python sobrepõe o da ProjectDiscovery. Instale o httpx da PD (`scripts/install.sh`) e coloque-o antes no `PATH` |
 | Todos os hosts com todas as portas abertas | Um firewall/WAF/tarpit responde a todo SYN. O ECHO reduz esses hosts a 80/443 e os lista em `hosts/ports_all_open.txt` |
 | *"proxy fake-IP (198.18.0.0/15)"* e `ports` pulado | Sua rede resolve tudo para um proxy transparente (comum em sandboxes e clientes VPN). O ECHO re-resolve os hosts via DoH, mas portas não são confiáveis ali: rode de uma rede normal ou use `ECHO_FORCE_PORTS=true` |
+| `ports` com `no valid ipv4 or ipv6 targets` | O naabu não conseguiu transformar a lista em IP. Desde a rev 2026.12.0 a etapa manda os IPs já resolvidos (`hosts/port_targets.txt`). Se realmente não houver alvo, o módulo fica `empty` com o aviso "nenhum alvo resolvível para varredura de portas" e o scan continua. Reconstrua a imagem (`docker build -t echo-scanner .`) |
 | `subdomains` mostra `crt.sh:0` | O crt.sh vive sobrecarregado (HTTP 502). O ECHO tenta 4 vezes; as outras fontes continuam |
 | Poucos subdomínios | Adicione chaves de API em `~/.config/subfinder/provider-config.yaml` |
 | Sem PDF, só JSON | Falta o `reportlab`: `apt install python3-reportlab` (ou `pip install --user reportlab`) |
@@ -256,8 +295,8 @@ Variáveis de ambiente (as flags da CLI têm prioridade): `ECHO_OUTPUT_DIR`, `EC
 ## Contribuindo
 
 1. Crie um branch, mantenha as mudanças focadas e atualize o `CHANGELOG.md`.
-2. Rode as mesmas verificações da CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh`,
-   `go vet ./api && go test ./api`, `ruff check report tests` e
+2. Rode as mesmas verificações da CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh`,
+   `bash tests/test_port_targets.sh`, `go vet ./api && go test ./api`, `ruff check report tests` e
    `python3 tests/make_fixture.py /tmp/fx && python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both`.
 3. Para atualizar uma ferramenta, edite `scripts/versions.env`, reconstrua a imagem e rode um scan contra um domínio seu.
 4. Use `example.com` (e IPs da RFC 5737) em docs, testes e exemplos — nunca dados reais de clientes.
