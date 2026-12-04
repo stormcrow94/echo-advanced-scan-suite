@@ -79,3 +79,23 @@ Findings are sorted by severity (critical → unknown), then name and target.
 
 Sample files built from fake `example.com` data: [`samples/report-en.json`](../samples/report-en.json),
 [`samples/report-pt-BR.json`](../samples/report-pt-BR.json).
+
+## `echo-raiox` v1.1
+
+Perfis `demo`, `presale` e `full` gravam o mesmo arquivo com `schema` `echo-raiox` e `schema_version` `1.1`
+quando `--tier` é `demo`, `initial` ou `full`. O relatório técnico (`--tier technical`, padrão de
+`passive`/`standard`/`deep`) continua `echo-report` 1.0.
+
+Campos estáveis para importar no LUCID (o arquivo do tier `full` tem `import.ready: true`):
+
+- `tier`: `demo` | `initial` | `full`
+- `findings`: no `initial`, só os 3 de maior severidade e impacto; no `demo`, lista vazia
+- `findings_hidden`: quantos achados ficaram de fora
+- `summary.findings_total`: total real, inclusive os ocultos
+- `credentials`: `total`, `samples` (e-mail mascarado, `database_name`, `obtained_at`, `password_masked`),
+  `vips`, `lifecycle`, `triage`. Não há senha em claro.
+- `email_auth`, `reputation`, `abuseipdb`, `conclusion`, `next_steps`, `contacts`
+- `highlights` também aparece no `status.json` enquanto o scan roda (números parciais para o front)
+
+Critério dos 3 achados: pontuação de severidade (critical 100 … info 5) mais um bônus de impacto
+(takeover, painel exposto, TLS expirado, CVE, exposição, misconfiguração). Empate desempata pela severidade.

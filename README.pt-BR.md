@@ -72,6 +72,12 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
 | `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
+| `demo` | superfície leve, portas comuns, DeHashed, reputação | Raio-x de pré-venda em poucos minutos |
+| `presale` | + TLS, e-mail, nuclei curto | Relatório inicial (até 25 min), 3 achados visíveis |
+| `full` | conjunto do deep + e-mail + inteligência + ZAP\* | Relatório completo para a reunião |
+
+O produto **Raio-X de Exposição** (modos, API em tempo real, variáveis e validação no Docker Desktop) está em
+[docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requisitos
 

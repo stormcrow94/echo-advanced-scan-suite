@@ -11,6 +11,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
@@ -81,13 +82,14 @@ func (s *server) uniqueScanID(domain, outDir string) (string, error) {
 }
 
 type scanRequest struct {
-	Domain     string `json:"domain"`
-	Profile    string `json:"profile,omitempty"`     // passive | standard | deep
-	ReportLang string `json:"report_lang,omitempty"` // en | pt-BR | both
-	Format     string `json:"format,omitempty"`      // pdf | json | both | none
-	Title      string `json:"title,omitempty"`
-	Client     string `json:"client,omitempty"`
-	Author     string `json:"author,omitempty"`
+	Domain     string   `json:"domain"`
+	Domains    []string `json:"domains,omitempty"` // 1 ou 2; não combine com domain
+	Profile    string   `json:"profile,omitempty"` // passive | standard | deep | demo | presale | full
+	ReportLang string   `json:"report_lang,omitempty"`
+	Format     string   `json:"format,omitempty"`
+	Title      string   `json:"title,omitempty"`
+	Client     string   `json:"client,omitempty"`
+	Author     string   `json:"author,omitempty"`
 }
 
 type scanStatus struct {
@@ -106,6 +108,7 @@ type statusFile struct {
 	Status     string           `json:"status"`
 	Error      string           `json:"error,omitempty"`
 	Modules    []map[string]any `json:"modules,omitempty"`
+	Highlights map[string]any   `json:"highlights,omitempty"`
 }
 
 type report struct {
@@ -117,6 +120,7 @@ type report struct {
 	FinishedAt  string           `json:"finished_at"`
 	Error       string           `json:"error,omitempty"`
 	Modules     []map[string]any `json:"modules,omitempty"`
+	Highlights  map[string]any   `json:"highlights,omitempty"`
 	Subdomains  []string         `json:"subdomains"`
 	Hosts       hosts            `json:"hosts"`
 	URLs        []string         `json:"urls"`
@@ -182,8 +186,26 @@ func (s *server) routes() http.Handler {
 	mux.HandleFunc("GET /api/scans", s.auth(s.listScans))
 	mux.HandleFunc("POST /api/scans", s.auth(s.startScan))
 	mux.HandleFunc("GET /api/scans/{id}", s.auth(s.getScan))
+	mux.HandleFunc("GET /api/scans/{id}/events", s.auth(s.scanEvents))
 	mux.HandleFunc("GET /api/scans/{id}/report", s.auth(s.getReportFile))
-	return mux
+	return s.withCORS(mux)
+}
+
+func (s *server) withCORS(next http.Handler) http.Handler {
+	origin := strings.TrimSpace(os.Getenv("ECHO_API_CORS"))
+	if origin == "" {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Access-Control-Allow-Origin", origin)
+		w.Header().Set("Access-Control-Allow-Headers", "Authorization, Content-Type")
+		w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+		if r.Method == http.MethodOptions {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 func (s *server) auth(next http.HandlerFunc) http.HandlerFunc {
@@ -229,33 +251,48 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "invalid JSON body")
 		return
 	}
-	domain := strings.ToLower(strings.TrimSpace(req.Domain))
-	if domain == "" {
-		writeErr(w, http.StatusBadRequest, "domain is required")
+	rawDomains := req.Domains
+	if len(rawDomains) == 0 {
+		if strings.TrimSpace(req.Domain) == "" {
+			writeErr(w, http.StatusBadRequest, "domain is required")
+			return
+		}
+		rawDomains = []string{req.Domain}
+	} else if strings.TrimSpace(req.Domain) != "" {
+		writeErr(w, http.StatusBadRequest, "use domain or domains, not both")
 		return
 	}
-	if len(domain) > 253 || !domainRe.MatchString(domain) {
-		writeErr(w, http.StatusBadRequest, "invalid domain")
+	if len(rawDomains) > 2 {
+		writeErr(w, http.StatusBadRequest, "no máximo 2 domínios")
 		return
 	}
-	args := []string{"-d", domain, "--no-banner"}
-	if v, ok := oneOf(req.Profile, "passive", "standard", "deep"); !ok {
-		writeErr(w, http.StatusBadRequest, "invalid profile (passive|standard|deep)")
+	domains := make([]string, 0, len(rawDomains))
+	for _, item := range rawDomains {
+		domain := strings.ToLower(strings.TrimSpace(item))
+		if len(domain) > 253 || !domainRe.MatchString(domain) {
+			writeErr(w, http.StatusBadRequest, "invalid domain")
+			return
+		}
+		domains = append(domains, domain)
+	}
+	base := []string{"--no-banner"}
+	if v, ok := oneOf(req.Profile, "passive", "standard", "deep", "demo", "presale", "full"); !ok {
+		writeErr(w, http.StatusBadRequest, "invalid profile (passive|standard|deep|demo|presale|full)")
 		return
 	} else if v != "" {
-		args = append(args, "--profile", v)
+		base = append(base, "--profile", v)
 	}
 	if v, ok := oneOf(req.ReportLang, "en", "pt-BR", "both"); !ok {
 		writeErr(w, http.StatusBadRequest, "invalid report_lang (en|pt-BR|both)")
 		return
 	} else if v != "" {
-		args = append(args, "--report-lang", v)
+		base = append(base, "--report-lang", v)
 	}
 	if v, ok := oneOf(req.Format, "pdf", "json", "both", "none"); !ok {
 		writeErr(w, http.StatusBadRequest, "invalid format (pdf|json|both|none)")
 		return
 	} else if v != "" {
-		args = append(args, "--format", v)
+		base = append(base, "--format", v)
 	}
 	for flag, val := range map[string]string{"--report-title": req.Title, "--client": req.Client, "--author": req.Author} {
 		if val == "" {
@@ -265,19 +302,21 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, http.StatusBadRequest, "invalid "+strings.TrimPrefix(flag, "--"))
 			return
 		}
-		args = append(args, flag, val)
+		base = append(base, flag, val)
 	}
 
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if len(s.running) >= s.cfg.MaxConcurrent {
+	if len(s.running)+len(domains) > s.cfg.MaxConcurrent {
 		writeErr(w, http.StatusTooManyRequests, "too many scans running")
 		return
 	}
-	for id := range s.running {
-		if strings.HasPrefix(id, "recon-"+domain+"-") {
-			writeErr(w, http.StatusConflict, "a scan for this domain is already running: "+id)
-			return
+	for _, domain := range domains {
+		for id := range s.running {
+			if strings.HasPrefix(id, "recon-"+domain+"-") {
+				writeErr(w, http.StatusConflict, "a scan for this domain is already running: "+id)
+				return
+			}
 		}
 	}
 	outDir, err := filepath.Abs(s.cfg.OutputDir)
@@ -285,29 +324,38 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusInternalServerError, "output dir: "+err.Error())
 		return
 	}
-	scanID, err := s.uniqueScanID(domain, outDir)
-	if err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
+	started := make([]scanStatus, 0, len(domains))
+	for _, domain := range domains {
+		scanID, err := s.uniqueScanID(domain, outDir)
+		if err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		args := append([]string{"-d", domain}, base...)
+		args = append(args, "--scan-id", scanID, "--output", outDir)
+		cmd := exec.Command(s.cfg.ReconScript, args...)
+		cmd.Dir = outDir
+		cmd.Env = append(os.Environ(), "NO_COLOR=1", "ECHO_DNS_MODE=live")
+		cmd.Stdout = os.Stdout
+		cmd.Stderr = os.Stderr
+		if err := cmd.Start(); err != nil {
+			writeErr(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		s.running[scanID] = cmd
+		go func(id string, c *exec.Cmd) {
+			_ = c.Wait()
+			s.mu.Lock()
+			delete(s.running, id)
+			s.mu.Unlock()
+		}(scanID, cmd)
+		started = append(started, scanStatus{ID: scanID, Status: "running"})
+	}
+	if len(req.Domains) == 0 {
+		writeJSON(w, http.StatusAccepted, started[0])
 		return
 	}
-	args = append(args, "--scan-id", scanID, "--output", outDir)
-	cmd := exec.Command(s.cfg.ReconScript, args...)
-	cmd.Dir = outDir
-	cmd.Env = append(os.Environ(), "NO_COLOR=1")
-	cmd.Stdout = os.Stdout
-	cmd.Stderr = os.Stderr
-	if err := cmd.Start(); err != nil {
-		writeErr(w, http.StatusInternalServerError, err.Error())
-		return
-	}
-	s.running[scanID] = cmd
-	go func() {
-		_ = cmd.Wait()
-		s.mu.Lock()
-		delete(s.running, scanID)
-		s.mu.Unlock()
-	}()
-	writeJSON(w, http.StatusAccepted, scanStatus{ID: scanID, Status: "running"})
+	writeJSON(w, http.StatusAccepted, map[string]any{"scans": started})
 }
 
 func (s *server) scanDir(w http.ResponseWriter, r *http.Request) (string, string, bool) {
@@ -336,10 +384,74 @@ func (s *server) getScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if sf.Status == "running" {
-		writeJSON(w, http.StatusOK, map[string]any{"id": id, "status": "running", "started_at": sf.StartedAt, "modules": sf.Modules})
+		writeJSON(w, http.StatusOK, map[string]any{
+			"id": id, "status": "running", "started_at": sf.StartedAt,
+			"domain": sf.Domain, "profile": sf.Profile,
+			"modules": sf.Modules, "highlights": sf.Highlights,
+		})
 		return
 	}
 	writeJSON(w, http.StatusOK, buildReport(id, dir, sf))
+}
+
+// GET /api/scans/{id}/events — SSE com o status.json (números parciais) até o fim.
+func (s *server) scanEvents(w http.ResponseWriter, r *http.Request) {
+	id, dir, ok := s.scanDir(w, r)
+	if !ok {
+		return
+	}
+	flusher, _ := w.(http.Flusher)
+	w.Header().Set("Content-Type", "text/event-stream")
+	w.Header().Set("Cache-Control", "no-cache")
+	w.Header().Set("X-Accel-Buffering", "no")
+	deadline := time.Now().Add(8 * time.Minute)
+	last := ""
+	for {
+		if r.Context().Err() != nil {
+			return
+		}
+		payload, terminal := progressPayload(id, dir)
+		if payload != last {
+			fmt.Fprintf(w, "event: progress\ndata: %s\n\n", payload)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			last = payload
+		}
+		if terminal {
+			fmt.Fprintf(w, "event: done\ndata: %s\n\n", payload)
+			if flusher != nil {
+				flusher.Flush()
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			return
+		}
+		timer := time.NewTimer(time.Second)
+		select {
+		case <-r.Context().Done():
+			timer.Stop()
+			return
+		case <-timer.C:
+		}
+	}
+}
+
+func progressPayload(id, dir string) (string, bool) {
+	raw, err := os.ReadFile(filepath.Join(dir, "status.json"))
+	if err != nil {
+		b, _ := json.Marshal(map[string]any{"id": id, "status": "running"})
+		return string(b), false
+	}
+	var compact bytes.Buffer
+	if err := json.Compact(&compact, raw); err != nil {
+		b, _ := json.Marshal(map[string]any{"id": id, "status": "running"})
+		return string(b), false
+	}
+	var sf statusFile
+	terminal := json.Unmarshal(raw, &sf) == nil && (sf.Status == "completed" || sf.Status == "failed")
+	return compact.String(), terminal
 }
 
 // GET /api/scans/{id}/report?format=pdf|json&lang=en|pt-BR
@@ -382,6 +494,7 @@ func buildReport(id, dir string, sf statusFile) *report {
 	rep := &report{
 		ID: id, Domain: domain, Profile: sf.Profile, Status: sf.Status,
 		StartedAt: sf.StartedAt, FinishedAt: sf.FinishedAt, Error: sf.Error, Modules: sf.Modules,
+		Highlights: sf.Highlights,
 		Subdomains: readLines(filepath.Join(dir, "subdomains.txt")),
 		Hosts: hosts{
 			Resolved: readLines(filepath.Join(dir, "hosts", "resolved.txt")),

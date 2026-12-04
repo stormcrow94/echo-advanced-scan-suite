@@ -239,3 +239,84 @@ func TestScanIDUniqueAfterQuickRetry(t *testing.T) {
 	}
 	_ = dir
 }
+
+func TestDemoProfileAndTwoDomains(t *testing.T) {
+	dir := t.TempDir()
+	script := filepath.Join(dir, "fake-recon.sh")
+	if err := os.WriteFile(script, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{cfg: config{OutputDir: dir, MaxConcurrent: 2, ReconScript: script}, running: map[string]*exec.Cmd{}}
+	h := s.routes()
+
+	req := httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"demo","format":"none"}`))
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("demo: %d %s", rr.Code, rr.Body.String())
+	}
+	for i := 0; i < 50; i++ {
+		s.mu.Lock()
+		n := len(s.running)
+		s.mu.Unlock()
+		if n == 0 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domains":["example.com","example.org"],"profile":"demo","format":"none"}`))
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("dois domínios: %d %s", rr.Code, rr.Body.String())
+	}
+	var body struct {
+		Scans []scanStatus `json:"scans"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if len(body.Scans) != 2 {
+		t.Fatalf("esperava 2 scans, veio %d", len(body.Scans))
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domains":["a.com","b.com","c.com"]}`))
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("3 domínios: %d", rr.Code)
+	}
+}
+
+func TestHighlightsAndEvents(t *testing.T) {
+	dir := t.TempDir()
+	id := "recon-example.com-2026-12-04-120000"
+	scan := filepath.Join(dir, id)
+	if err := os.MkdirAll(scan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	status := []byte(`{"id":"` + id + `","domain":"example.com","profile":"demo","status":"running","started_at":"2026-12-04T12:00:00Z","modules":[],"highlights":{"subdomains":3,"open_ports":1}}`)
+	if err := os.WriteFile(filepath.Join(scan, "status.json"), status, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{cfg: config{OutputDir: dir, ReconScript: "/bin/true"}, running: map[string]*exec.Cmd{}}
+	h := s.routes()
+	req := httptest.NewRequest(http.MethodGet, "/api/scans/"+id, nil)
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), `"subdomains":3`) {
+		t.Fatalf("highlights: %d %s", rr.Code, rr.Body.String())
+	}
+
+	done := []byte(`{"id":"` + id + `","domain":"example.com","status":"completed","highlights":{"subdomains":4}}`)
+	if err := os.WriteFile(filepath.Join(scan, "status.json"), done, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req = httptest.NewRequest(http.MethodGet, "/api/scans/"+id+"/events", nil)
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "event: done") || !strings.Contains(rr.Body.String(), `"subdomains":4`) {
+		t.Fatalf("sse: %d %s", rr.Code, rr.Body.String())
+	}
+}

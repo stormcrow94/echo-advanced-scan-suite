@@ -2,6 +2,15 @@
 
 Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2026.12.1] - 2026-12-04
+
+### Adicionado
+- **Raio-X de Exposição** para pré-venda da VIVA Security. Perfis `demo` (até 4 min, portas comuns e números parciais), `presale` (até 25 min, relatório inicial com 3 achados) e `full` (coleta ampla + JSON `echo-raiox` 1.1 pronto para o LUCID).
+- API: `highlights` no `GET /api/scans/{id}` enquanto corre, `GET /api/scans/{id}/events` (SSE) e até 2 domínios em `domains`.
+- Módulos opcionais `dehashed`, `reputation`, `abuseipdb` e `email` (SPF/DKIM/DMARC/DNSBL, SPF com mais de 10 lookups, DMARC `p=none`, MTA-STS, TLS-RPT, BIMI, DNSSEC, CAA, RDAP). Sem variável de ambiente, a fonte paga fica `skipped`. DeHashed faz no máximo 1 busca por domínio e cacheia o resultado já sem senha.
+- Fontes rápidas sem chave: Shodan InternetDB, crt.sh (já no módulo de subdomínios; timeout menor no `demo`), cabeçalhos HTTP e typosquatting só por DNS. Safe Browsing, URLhaus e VirusTotal entram na reputação se houver chave. SSL Labs só em `presale`/`full` e, por padrão, só lê o cache.
+- PDF do raio-x nas cores da VIVA. Catálogo de serviços em `report/viva_catalog.json`. Documentação em `docs/RAIO-X.md`.
+
 ## [2026.12.0] - 2026-12-04
 
 ### Corrigido

@@ -23,7 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from i18n import t  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
-GENERATOR_VERSION = "2026.11"
+GENERATOR_VERSION = "2026.12"
 SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"]
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -719,6 +719,7 @@ def main(argv=None) -> int:
     ap.add_argument("--client")
     ap.add_argument("--author")
     ap.add_argument("--logo")
+    ap.add_argument("--tier", default="technical", choices=["technical", "demo", "initial", "full"])
     a = ap.parse_args(argv)
 
     scan = Path(a.scan_dir)
@@ -731,6 +732,9 @@ def main(argv=None) -> int:
     rc = 0
     for lang in langs:
         model = build_model(scan, lang, a.title, a.client, a.author)
+        if a.tier != "technical":
+            from raiox import apply_tier
+            model = apply_tier(model, a.tier, scan)
         if a.format in ("json", "both"):
             p = out / f"report-{lang}.json"
             p.write_text(json.dumps(model, ensure_ascii=False, indent=2))
@@ -738,7 +742,11 @@ def main(argv=None) -> int:
         if a.format in ("pdf", "both"):
             p = out / f"report-{lang}.pdf"
             try:
-                render_pdf(model, p, a.logo)
+                if a.tier == "technical":
+                    render_pdf(model, p, a.logo)
+                else:
+                    from raiox_pdf import render_raiox_pdf
+                    render_raiox_pdf(model, p)
                 print(f"[✔] PDF:  {p}")
             except ImportError:
                 print("[!] reportlab não instalado: PDF não gerado (apt install python3-reportlab "

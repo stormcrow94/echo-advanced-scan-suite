@@ -45,6 +45,7 @@ jobs:
           python3 tests/make_fixture.py /tmp/fx
           python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both --format both
           python3 -c "import json; d=json.load(open('/tmp/fx/recon-example.com-2026-11-25-120000/report/report-en.json')); assert d['schema']=='echo-report' and d['summary']['findings_total']>0"
+          python3 tests/test_raiox.py
 
       - name: recon.sh dry-run
         run: ./recon.sh -d example.com --dry-run --no-banner

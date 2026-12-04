@@ -11,7 +11,7 @@
 # #############################################################################
 set -uo pipefail
 
-ECHO_VERSION="2026.12.0"
+ECHO_VERSION="2026.12.1"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ ! -f "${SCRIPT_DIR}/scripts/port_targets.sh" ]]; then
     printf '%s\n' "scripts/port_targets.sh ausente" >&2
@@ -68,7 +68,7 @@ Uso: $(basename "$0") -d <DOMÍNIO> [opções]
 Alvo e execução:
   -d, --domain DOMÍNIO       Domínio alvo (obrigatório para scan)
   -o, --output DIR           Diretório raiz de saída (padrão: \$ECHO_OUTPUT_DIR ou ./output)
-  -p, --profile PERFIL       passive | standard | deep   (padrão: standard)
+  -p, --profile PERFIL       passive | standard | deep | demo | presale | full   (padrão: standard)
   -m, --modules LISTA        Lista de módulos (substitui o perfil). Ex: subdomains,dns,web
       --skip LISTA           Módulos a pular. Ex: --skip ports,nuclei
       --rate N               Limite global de requisições/s ao alvo (padrão: 50)
@@ -83,6 +83,7 @@ Alvo e execução:
 Relatório:
       --report-lang LANG     en | pt-BR | both  (padrão: pt-BR)
       --format FMT           pdf | json | both | none  (padrão: both)
+      --report-tier TIER     technical | demo | initial | full  (padrão: conforme o perfil)
       --report-dir DIR       Onde gravar os relatórios (padrão: <scan>/report)
       --report-title TEXTO   Título personalizado
       --client NOME          Nome do cliente / organização
@@ -98,6 +99,9 @@ Perfis:
   passive   subdomains, dns, urls (fontes de terceiros + DNS; não toca HTTP do alvo)
   standard  + ports (top 100), web, tls, crawl, js, nuclei (templates não intrusivos)
   deep      + ports (top 1000), nuclei recommended (sem dos/fuzz/brute), nikto, zap*
+  demo      raio-x rápido (poucos minutos): superfície, portas comuns, DeHashed, reputação
+  presale   relatório inicial (até 25 min): superfície, TLS, e-mail, 3 achados
+  full      relatório completo para a reunião: deep + e-mail + inteligência + ZAP*
 
 Exemplos:
   $(basename "$0") -d example.com
@@ -107,13 +111,19 @@ USAGE
 }
 
 # === MÓDULOS E PERFIS ===
-ALL_MODULES=(subdomains dns ports web tls urls crawl js nuclei nikto zap)
+ALL_MODULES=(subdomains dns ports web tls urls crawl js nuclei nikto zap email dehashed reputation abuseipdb headers typosquat internetdb ssllabs)
 # shellcheck disable=SC2034  # lidas via expansão indireta ${!profile_var}
 PROFILE_passive="subdomains dns urls"
 # shellcheck disable=SC2034
 PROFILE_standard="subdomains dns ports web tls urls crawl js nuclei"
 # shellcheck disable=SC2034
 PROFILE_deep="subdomains dns ports web tls urls crawl js nuclei nikto zap"
+# shellcheck disable=SC2034
+PROFILE_demo="subdomains dns ports web headers email typosquat internetdb dehashed reputation abuseipdb"
+# shellcheck disable=SC2034
+PROFILE_presale="subdomains dns ports web tls headers email typosquat internetdb urls nuclei ssllabs dehashed reputation abuseipdb"
+# shellcheck disable=SC2034
+PROFILE_full="subdomains dns ports web tls urls crawl js nuclei nikto zap headers email typosquat internetdb ssllabs dehashed reputation abuseipdb"
 
 # === DEFAULTS (podem vir do ambiente) ===
 DOMAIN=""
@@ -123,7 +133,18 @@ MODULES_OVERRIDE=""
 SKIP_MODULES=""
 RATE="${ECHO_RATE:-50}"
 TOP_PORTS="${ECHO_TOP_PORTS:-}"
+if [[ -n "${MAX_SCAN_MINUTES+x}" ]]; then MAX_MINUTES_EXPLICIT=true; else MAX_MINUTES_EXPLICIT=false; fi
 MAX_SCAN_MINUTES="${MAX_SCAN_MINUTES:-60}"
+REPORT_TIER="${REPORT_TIER:-}"
+PORT_MODE="top"
+SUB_T=5m
+DNS_T=10m
+PORT_T=15m
+WEB_T=15m
+DEMO_PORTS="${DEMO_PORTS:-22,80,443,8080,8443,3389}"
+CRTSH_M=90
+CRTSH_RETRY=4
+CRTSH_DELAY=10
 NIKTO_MAX_HOSTS="${NIKTO_MAX_HOSTS:-5}"
 ZAP_MAX_HOSTS="${ZAP_MAX_HOSTS:-3}"
 ZAP_BASELINE_ENABLED="${ZAP_BASELINE_ENABLED:-false}"
@@ -155,7 +176,8 @@ while [[ $# -gt 0 ]]; do
         --skip)           need_arg "$1" "${2:-}"; SKIP_MODULES="$2"; shift 2 ;;
         --rate)           need_arg "$1" "${2:-}"; RATE="$2"; shift 2 ;;
         --top-ports)      need_arg "$1" "${2:-}"; TOP_PORTS="$2"; shift 2 ;;
-        --max-minutes)    need_arg "$1" "${2:-}"; MAX_SCAN_MINUTES="$2"; shift 2 ;;
+        --max-minutes)    need_arg "$1" "${2:-}"; MAX_SCAN_MINUTES="$2"; MAX_MINUTES_EXPLICIT=true; shift 2 ;;
+        --report-tier)    need_arg "$1" "${2:-}"; REPORT_TIER="$2"; shift 2 ;;
         --zap)            ZAP_BASELINE_ENABLED=true; shift ;;
         --dry-run)        DRY_RUN=true; shift ;;
         --check-deps)     ACTION="check"; shift ;;
@@ -238,10 +260,24 @@ DOMAIN_RE='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
 [[ ${#DOMAIN} -le 253 && "$DOMAIN" =~ $DOMAIN_RE ]] || die "Domínio inválido: '$DOMAIN'"
 [[ "$RATE" =~ ^[0-9]+$ && "$RATE" -ge 1 ]] || die "--rate deve ser inteiro >= 1"
 [[ "$MAX_SCAN_MINUTES" =~ ^[0-9]+$ ]] || die "--max-minutes deve ser inteiro"
-case "$PROFILE" in passive|standard|deep) ;; *) die "Perfil inválido: $PROFILE (passive|standard|deep)";; esac
+case "$PROFILE" in passive|standard|deep|demo|presale|full) ;; *) die "Perfil inválido: $PROFILE (passive|standard|deep|demo|presale|full)";; esac
+case "$REPORT_TIER" in ""|technical|demo|initial|full) ;; *) die "--report-tier inválido: $REPORT_TIER";; esac
+if [[ "$MAX_MINUTES_EXPLICIT" != "true" ]]; then
+    case "$PROFILE" in
+        demo) MAX_SCAN_MINUTES=4 ;;
+        presale) MAX_SCAN_MINUTES=25 ;;
+        full) MAX_SCAN_MINUTES=60 ;;
+    esac
+fi
+case "$PROFILE" in
+    demo) PORT_MODE="common"; SUB_T=60s; DNS_T=45s; PORT_T=70s; WEB_T=70s; NUCLEI_TIMEOUT_MIN=4
+          CRTSH_M=15; CRTSH_RETRY=1; CRTSH_DELAY=2 ;;
+    presale) NUCLEI_TIMEOUT_MIN="${NUCLEI_TIMEOUT_MIN:-8}" ;;
+    full) ZAP_BASELINE_ENABLED=true ;;
+esac
 case "$REPORT_LANG" in en|pt-BR|both) ;; pt|pt-br|ptbr) REPORT_LANG="pt-BR" ;; *) die "--report-lang inválido: $REPORT_LANG (en|pt-BR|both)";; esac
 case "$REPORT_FORMAT" in pdf|json|both|none) ;; *) die "--format inválido: $REPORT_FORMAT (pdf|json|both|none)";; esac
-if [[ -z "$TOP_PORTS" ]]; then [[ "$PROFILE" == "deep" ]] && TOP_PORTS=1000 || TOP_PORTS=100; fi
+if [[ -z "$TOP_PORTS" ]]; then [[ "$PROFILE" == "deep" || "$PROFILE" == "full" ]] && TOP_PORTS=1000 || TOP_PORTS=100; fi
 case "$TOP_PORTS" in 100|1000) ;; *) die "--top-ports deve ser 100 ou 1000";; esac
 [[ -z "$REPORT_LOGO" || -f "$REPORT_LOGO" ]] || die "Logo não encontrado: $REPORT_LOGO"
 if [[ -n "$SCAN_ID" ]]; then
@@ -299,14 +335,25 @@ write_status() {
         mods=$(jq -R -s 'split("\n") | map(select(length>0) | split("\t") |
               {name: .[0], status: .[1], seconds: (.[2]|tonumber), detail: .[3]})' "$MODSTATE_FILE")
     fi
+    local highlights="null"
+    if [[ -n "${OUT:-}" && -s "${OUT}/highlights.json" ]]; then
+        highlights=$(jq -c . "${OUT}/highlights.json" 2>/dev/null || echo null)
+    fi
     jq -n --arg id "$SCAN_ID" --arg domain "$DOMAIN" --arg profile "$PROFILE" \
           --arg started "$STARTED_AT" --arg finished "$finished" --arg status "$CURRENT_STATUS" \
           --arg error "$ERROR_REASON" --arg version "$ECHO_VERSION" --argjson modules "$mods" \
-          --argjson rate "$RATE" --argjson top "$TOP_PORTS" \
+          --argjson rate "$RATE" --argjson top "$TOP_PORTS" --argjson highlights "$highlights" \
         '{id:$id, domain:$domain, profile:$profile, version:$version, rate_limit:$rate, top_ports:$top,
           started_at:$started, status:$status, modules:$modules}
+         + (if $highlights != null then {highlights:$highlights} else {} end)
          + (if $finished != "" then {finished_at:$finished} else {} end)
          + (if $error != "" then {error:$error} else {} end)' > "${STATUS_FILE}.tmp" && mv "${STATUS_FILE}.tmp" "$STATUS_FILE"
+}
+
+refresh_highlights() {
+    command -v python3 >/dev/null 2>&1 || return 0
+    [[ -n "${OUT:-}" && -d "$OUT" ]] || return 0
+    python3 "${SCRIPT_DIR}/report/raiox.py" refresh --scan-dir "$OUT" >/dev/null 2>>"${OUT}/highlights.err" || true
 }
 
 on_exit() {
@@ -331,6 +378,7 @@ mod_begin() { MOD_T0=$(date +%s); section "$1"; }
 mod_end() {
     local name="$1" status="$2" detail="${3:-}"
     printf '%s\t%s\t%s\t%s\n' "$name" "$status" "$(( $(date +%s) - MOD_T0 ))" "${detail//$'\t'/ }" >> "$MODSTATE_FILE"
+    refresh_highlights
     write_status
     case "$status" in
         ok) ok "$name: $detail" ;;
@@ -387,10 +435,10 @@ in_scope() { grep -aiE "(^|\.)${DOMAIN//./\\.}\$" || true; }
 if enabled subdomains; then
     mod_begin "Subdomínios (passivo)"
     srcs=()
-    if tool_ok subfinder; then timeout 5m subfinder -d "$DOMAIN" -all -silent -duc > "$OUT/subdomains/subfinder.txt" 2>>"$OUT/subdomains/errors.log"; srcs+=("subfinder:$(count "$OUT/subdomains/subfinder.txt")"); fi
-    if tool_ok findomain; then timeout 5m findomain -t "$DOMAIN" -q > "$OUT/subdomains/findomain.txt" 2>>"$OUT/subdomains/errors.log"; srcs+=("findomain:$(count "$OUT/subdomains/findomain.txt")"); fi
-    # crt.sh (Certificate Transparency), com tolerância a instabilidade do serviço
-    if curl -fsS --retry 4 --retry-delay 10 --retry-all-errors -m 90 "https://crt.sh/?q=%25.${DOMAIN}&output=json" -o "$OUT/subdomains/crtsh.json" 2>>"$OUT/subdomains/errors.log"; then
+    if tool_ok subfinder; then timeout "$SUB_T" subfinder -d "$DOMAIN" -all -silent -duc > "$OUT/subdomains/subfinder.txt" 2>>"$OUT/subdomains/errors.log"; srcs+=("subfinder:$(count "$OUT/subdomains/subfinder.txt")"); fi
+    if tool_ok findomain; then timeout "$SUB_T" findomain -t "$DOMAIN" -q > "$OUT/subdomains/findomain.txt" 2>>"$OUT/subdomains/errors.log"; srcs+=("findomain:$(count "$OUT/subdomains/findomain.txt")"); fi
+    # crt.sh (Certificate Transparency). No demo o tempo é curto para caber no orçamento.
+    if curl -fsS --retry "$CRTSH_RETRY" --retry-delay "$CRTSH_DELAY" --retry-all-errors -m "$CRTSH_M" "https://crt.sh/?q=%25.${DOMAIN}&output=json" -o "$OUT/subdomains/crtsh.json" 2>>"$OUT/subdomains/errors.log"; then
         jq -r '.[].name_value' "$OUT/subdomains/crtsh.json" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/^\*\.//' > "$OUT/subdomains/crtsh.txt"
     fi
     srcs+=("crt.sh:$(count "$OUT/subdomains/crtsh.txt")")
@@ -404,7 +452,7 @@ fi
 # 2) DNS
 if should_run dns dnsx; then
     mod_begin "Resolução DNS"
-    timeout 10m dnsx -l "$SUBS" -rl "$RATE" -t 25 -silent -duc -a -aaaa -cname -resp -json -o "$OUT/hosts/dns.json" >/dev/null 2>"$OUT/hosts/dnsx.err"
+    timeout "$DNS_T" dnsx -l "$SUBS" -rl "$RATE" -t 25 -silent -duc -a -aaaa -cname -resp -json -o "$OUT/hosts/dns.json" >/dev/null 2>"$OUT/hosts/dnsx.err"
     # Redes com proxy transparente "fake-IP" (198.18.0.0/15) devolvem o mesmo IP falso para tudo:
     # varredura de portas e IPs ficam sem sentido nesse ambiente.
     total_a=$(jq -r '.a[]?' "$OUT/hosts/dns.json" 2>/dev/null | wc -l)
@@ -441,7 +489,12 @@ elif should_run ports naabu; then
         scan_type="c"; [[ $EUID -eq 0 ]] && scan_type="s"
         : > "$PORTS"
         naabu_resolvers=$(echo_naabu_resolver_csv)
-        timeout 15m naabu -l "$PORT_TARGETS" -top-ports "$TOP_PORTS" -rate "$RATE" -c 25 -scan-type "$scan_type" \
+        if [[ "$PORT_MODE" == "common" ]]; then
+            naabu_ports=(-p "$DEMO_PORTS")
+        else
+            naabu_ports=(-top-ports "$TOP_PORTS")
+        fi
+        timeout "$PORT_T" naabu -l "$PORT_TARGETS" "${naabu_ports[@]}" -rate "$RATE" -c 25 -scan-type "$scan_type" \
             -exclude-cdn -silent -duc -skip-host-discovery -system-resolver -r "$naabu_resolvers" \
             -o "$PORTS" >/dev/null 2>"$OUT/hosts/naabu.err" || true
         [[ -f "$PORTS" ]] || : > "$PORTS"
@@ -464,7 +517,7 @@ if should_run web httpx; then
     mod_begin "Servidores web (httpx)"
     # hosts resolvidos (httpx testa 80/443) + portas não padrão encontradas pelo naabu
     { cat "$RESOLVED"; awk -F: '$NF!=80 && $NF!=443' "$PORTS"; } | sort -u > "$OUT/hosts/web_targets.txt"
-    timeout 15m httpx -l "$OUT/hosts/web_targets.txt" -rl "$RATE" -t 25 -silent -duc -no-color \
+    timeout "$WEB_T" httpx -l "$OUT/hosts/web_targets.txt" -rl "$RATE" -t 25 -silent -duc -no-color \
         -nf -sc -title -td -server -ip -cdn -location -json -o "$OUT/hosts/httpx.json" >/dev/null 2>"$OUT/hosts/httpx.err"
     jq -r '.url' "$OUT/hosts/httpx.json" 2>/dev/null | sed -E 's#^(http://[^/]+):80(/|$)#\1\2#; s#^(https://[^/]+):443(/|$)#\1\2#' \
         | sort -u > "$ALIVE"
@@ -634,6 +687,43 @@ if enabled zap; then
     fi
 fi
 
+# Inteligência opcional e e-mail. Sem chave o módulo fica skipped. Sem chamada de rede nos testes.
+run_py_mod() {
+    local mod="$1" title="$2"
+    shift 2
+    enabled "$mod" || return 0
+    if ! budget_left; then skip_mod "$mod" "orçamento de tempo (${MAX_SCAN_MINUTES} min) esgotado"; return 0; fi
+    if ! command -v python3 >/dev/null 2>&1; then skip_mod "$mod" "python3 ausente"; return 0; fi
+    mod_begin "$title"
+    mkdir -p "$OUT/intel" "${OUTPUT_ROOT}/.cache"
+    local result="$OUT/intel/${mod}.json"
+    if python3 "${SCRIPT_DIR}/report/intel.py" "$@" --out "$result"; then
+        local st detail
+        st=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1])).get("status") or "failed")' "$result")
+        detail=$(python3 -c 'import json,sys; print((json.load(open(sys.argv[1])).get("detail") or "").replace("\n"," "))' "$result")
+        case "$st" in
+            ok|empty|skipped|failed) mod_end "$mod" "$st" "$detail" ;;
+            *) mod_end "$mod" failed "status desconhecido" ;;
+        esac
+    else
+        mod_end "$mod" failed "falha ao executar o módulo"
+    fi
+}
+
+export ECHO_DNS_MODE="${ECHO_DNS_MODE:-live}"
+run_py_mod internetdb "Portas e CVEs (Shodan InternetDB)" internetdb --domain "$DOMAIN" --dns-json "$OUT/hosts/dns.json"
+run_py_mod typosquat "Domínios parecidos (DNS)" typosquat --domain "$DOMAIN"
+run_py_mod headers "Cabeçalhos de segurança" headers --domain "$DOMAIN"
+if [[ "$PROFILE" == "presale" || "$PROFILE" == "full" ]]; then
+    run_py_mod ssllabs "SSL Labs" ssllabs --domain "$DOMAIN"
+else
+    enabled ssllabs && skip_mod ssllabs "SSL Labs só nos perfis presale e full (a API leva minutos)"
+fi
+run_py_mod dehashed "Credenciais vazadas (DeHashed)" dehashed --domain "$DOMAIN" --cache "${OUTPUT_ROOT}/.cache/dehashed"
+run_py_mod reputation "Reputação e saúde do domínio" reputation --domain "$DOMAIN" --dns-json "$OUT/hosts/dns.json"
+run_py_mod abuseipdb "Reputação dos IPs (AbuseIPDB)" abuseipdb --domain "$DOMAIN" --dns-json "$OUT/hosts/dns.json" --cache "${OUTPUT_ROOT}/.cache/abuseipdb"
+run_py_mod email "E-mail (SPF, DKIM, DMARC, DNSBL)" email --domain "$DOMAIN" --dns-json "$OUT/hosts/dns.json"
+
 # === RELATÓRIO ===
 CURRENT_STATUS="completed"
 FINISHED_AT="$(date -Iseconds)"
@@ -642,7 +732,16 @@ write_status "$FINISHED_AT"
 if [[ "$REPORT_FORMAT" != "none" ]]; then
     section "Relatório"
     if command -v python3 >/dev/null 2>&1; then
-        report_args=(--scan-dir "$OUT" --out-dir "$REPORT_DIR" --lang "$REPORT_LANG" --format "$REPORT_FORMAT")
+        report_tier="$REPORT_TIER"
+        if [[ -z "$report_tier" ]]; then
+            case "$PROFILE" in
+                demo) report_tier=demo ;;
+                presale) report_tier=initial ;;
+                full) report_tier=full ;;
+                *) report_tier=technical ;;
+            esac
+        fi
+        report_args=(--scan-dir "$OUT" --out-dir "$REPORT_DIR" --lang "$REPORT_LANG" --format "$REPORT_FORMAT" --tier "$report_tier")
         [[ -n "$REPORT_TITLE"  ]] && report_args+=(--title "$REPORT_TITLE")
         [[ -n "$REPORT_CLIENT" ]] && report_args+=(--client "$REPORT_CLIENT")
         [[ -n "$REPORT_AUTHOR" ]] && report_args+=(--author "$REPORT_AUTHOR")

@@ -1,0 +1,46 @@
+{
+  "company": "VIVA Security",
+  "site": "https://vivasecurity.com.br",
+  "contacts": [
+    {"kind": "email", "value": "contato@vivasecurity.com.br"},
+    {"kind": "phone", "value": "+55 (11) 3589-0591"},
+    {"kind": "web", "value": "https://vivasecurity.com.br/contato/"}
+  ],
+  "services": [
+    {
+      "id": "ofensiva",
+      "name": "Segurança Ofensiva",
+      "url": "https://vivasecurity.com.br/servicos/",
+      "summary": "Pentest, Red Team e simulação de ataques para validar o que o raio-x só aponta.",
+      "when": ["open_ports", "web", "findings"]
+    },
+    {
+      "id": "vuln",
+      "name": "Gestão de Vulnerabilidades",
+      "url": "https://vivasecurity.com.br/servicos/",
+      "summary": "Priorizar e corrigir exposição, certificados fracos e achados recorrentes.",
+      "when": ["findings", "tls", "open_ports"]
+    },
+    {
+      "id": "soc",
+      "name": "Operações de Segurança",
+      "url": "https://vivasecurity.com.br/servicos/operacoes-de-seguranca/",
+      "summary": "MDR, SOC, resposta a incidentes e monitoramento contínuo.",
+      "when": ["leaks", "abuse", "findings_high"]
+    },
+    {
+      "id": "compliance",
+      "name": "Compliance e Governança",
+      "url": "https://vivasecurity.com.br/servicos/",
+      "summary": "E-mail autenticado, higiene de DNS e evidências para governança.",
+      "when": ["email", "tls"]
+    },
+    {
+      "id": "apps",
+      "name": "Proteção de aplicações e nuvem",
+      "url": "https://vivasecurity.com.br/solucoes/soc/",
+      "summary": "WAF, API Security e postura de aplicações expostas.",
+      "when": ["web"]
+    }
+  ]
+}

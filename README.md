@@ -72,6 +72,12 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 | `passive` | subdomains, dns, urls | OSINT only; no HTTP traffic to the target |
 | `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review |
 | `deep` | + ports (top 1000), nuclei `recommended` profile (CVEs), nikto, zap\* | Authorized assessments with a maintenance window |
+| `demo` | light surface, common ports, DeHashed, reputation | Few-minute presale snapshot |
+| `presale` | + TLS, email, shorter nuclei | Initial report (up to 25 min), 3 visible findings |
+| `full` | deep set + email + intelligence + ZAP\* | Full report for the presale meeting |
+
+The **Exposure X-ray** product (modes, live API, variables and Docker Desktop checks) is documented in
+[docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requirements
 
