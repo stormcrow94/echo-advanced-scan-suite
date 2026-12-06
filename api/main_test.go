@@ -79,12 +79,37 @@ func TestAuthAndValidation(t *testing.T) {
 		t.Fatalf("expected 400 for argument-like domain, got %d", rr.Code)
 	}
 
-	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"passive","report_lang":"en"}`))
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"quick","raio_x":"initial","report_lang":"en"}`))
 	req.Header.Set("Authorization", "Bearer s3cret")
 	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	s2, _ := newTestServer(t, "s3cret")
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"presales.example","profile":"presales"}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr = httptest.NewRecorder()
+	s2.routes().ServeHTTP(rr, req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 for presales, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"fast"}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown profile, got %d", rr.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"other.example","raio_x":"nope"}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for unknown raio_x, got %d", rr.Code)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/scans/..%2f..%2fetc", nil)
@@ -238,4 +263,29 @@ func TestScanIDUniqueAfterQuickRetry(t *testing.T) {
 		t.Fatalf("domain parse of %s failed", st2.ID)
 	}
 	_ = dir
+}
+
+func TestRaioXEndpoint(t *testing.T) {
+	s, dir := newTestServer(t, "")
+	id := "recon-example.com-2026-12-04-120000"
+	scan := filepath.Join(dir, id)
+	if err := os.MkdirAll(scan, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	payload := []byte("{\"schema\":\"echo-raio-x\",\"status\":\"running\"}\n")
+	if err := os.WriteFile(filepath.Join(scan, "raio-x.json"), payload, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest(http.MethodGet, "/api/scans/"+id+"/raio-x", nil)
+	rr := httptest.NewRecorder()
+	s.routes().ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if rr.Header().Get("Cache-Control") != "no-store" {
+		t.Fatalf("cache-control: %q", rr.Header().Get("Cache-Control"))
+	}
+	if !strings.Contains(rr.Body.String(), `"running"`) {
+		t.Fatalf("body: %s", rr.Body.String())
+	}
 }

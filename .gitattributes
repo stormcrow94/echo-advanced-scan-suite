@@ -1,0 +1,10 @@
+# Checkout no Windows em LF. CRLF faz o container falhar com /usr/bin/env: 'bash\r'.
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary
+*.jpeg binary
+*.gif binary
+*.webp binary
+*.pdf binary
+*.ico binary

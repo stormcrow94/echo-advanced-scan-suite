@@ -43,10 +43,12 @@ STRINGS = {
         "module": "Module", "seconds": "Time", "detail": "Result",
         "mod_status_ok": "OK", "mod_status_empty": "No data", "mod_status_skipped": "Skipped",
         "mod_status_failed": "Failed",
+        "mod_raiox": "Exposure snapshot",
         "mod_subdomains": "Subdomain enumeration", "mod_dns": "DNS resolution", "mod_ports": "Port scan",
         "mod_web": "Web probing", "mod_tls": "TLS certificates", "mod_urls": "Historical URLs",
-        "mod_crawl": "Crawling", "mod_js": "JavaScript analysis", "mod_nuclei": "Nuclei templates",
-        "mod_nikto": "Nikto", "mod_zap": "ZAP baseline",
+        "mod_crawl": "Crawling", "mod_js": "JavaScript analysis", "mod_nuclei": "Vulnerability checks",
+        "mod_nikto": "Web server checks", "mod_zap": "Web application baseline",
+        "src_nuclei": "Web / Config", "src_nikto": "Web server", "src_zap": "Web app", "src_tlsx": "TLS",
         "findings_intro": "Findings are sorted by severity. Informational items document technologies and configuration and usually need no action.",
         "no_findings": "No findings were reported by the enabled modules.",
         "finding": "Finding", "location": "Location", "source": "Source",
@@ -59,10 +61,10 @@ STRINGS = {
         "flags": "Flags", "subdomain_list": "Subdomains", "endpoints_sample": "Sample of JavaScript endpoints",
         "truncated": "Showing {shown} of {total}. Full data is available in the JSON export and scan directory.",
         "none": "None",
-        "methodology": ("ECHO combines passive sources (subfinder, findomain, Certificate Transparency via crt.sh, "
-                        "web archives via waymore) with light active checks (dnsx, naabu connect scan, httpx, tlsx, katana, "
-                        "Nuclei non-intrusive templates and, on the deep profile, Nikto). Requests to the target are rate "
-                        "limited. Denial-of-service, fuzzing, brute-force and default-credential templates are excluded."),
+        "methodology": ("ECHO combines passive reconnaissance sources (public DNS records, Certificate Transparency logs, "
+                        "and web archives) with controlled active checks (DNS resolution, TCP connect port probing, HTTP service discovery, "
+                        "TLS certificate inspection, web crawling, JavaScript analysis, and non-intrusive vulnerability checks). Requests to the target are rate "
+                        "limited. Denial-of-service, fuzzing, brute-force and default-credential tests are excluded."),
         "disclaimer": ("Automated results may contain false positives and do not replace a manual penetration test. "
                        "This assessment must only be performed against assets you own or are explicitly authorized "
                        "in writing to test."),
@@ -123,10 +125,12 @@ STRINGS = {
         "module": "Módulo", "seconds": "Tempo", "detail": "Resultado",
         "mod_status_ok": "OK", "mod_status_empty": "Sem dados", "mod_status_skipped": "Pulado",
         "mod_status_failed": "Falhou",
+        "mod_raiox": "Raio-X de exposição",
         "mod_subdomains": "Enumeração de subdomínios", "mod_dns": "Resolução DNS", "mod_ports": "Varredura de portas",
         "mod_web": "Sondagem web", "mod_tls": "Certificados TLS", "mod_urls": "URLs históricas",
-        "mod_crawl": "Crawling", "mod_js": "Análise de JavaScript", "mod_nuclei": "Templates Nuclei",
-        "mod_nikto": "Nikto", "mod_zap": "ZAP baseline",
+        "mod_crawl": "Crawling", "mod_js": "Análise de JavaScript", "mod_nuclei": "Verificação de vulnerabilidades",
+        "mod_nikto": "Auditoria de servidor web", "mod_zap": "Baseline de aplicação web",
+        "src_nuclei": "Web / Config", "src_nikto": "Servidor Web", "src_zap": "Aplicação Web", "src_tlsx": "TLS",
         "findings_intro": "Os achados estão ordenados por severidade. Itens informativos documentam tecnologias e configurações e normalmente não exigem ação.",
         "no_findings": "Nenhum achado foi reportado pelos módulos habilitados.",
         "finding": "Achado", "location": "Local", "source": "Fonte",
@@ -139,10 +143,10 @@ STRINGS = {
         "flags": "Alertas", "subdomain_list": "Subdomínios", "endpoints_sample": "Amostra de endpoints em JavaScript",
         "truncated": "Exibindo {shown} de {total}. Os dados completos estão no export JSON e no diretório do scan.",
         "none": "Nenhum",
-        "methodology": ("O ECHO combina fontes passivas (subfinder, findomain, Certificate Transparency via crt.sh, "
-                        "arquivos web via waymore) com verificações ativas leves (dnsx, naabu em connect scan, httpx, tlsx, katana, "
-                        "templates não intrusivos do Nuclei e, no perfil deep, Nikto). As requisições ao alvo têm limite de taxa. "
-                        "Templates de negação de serviço, fuzzing, força bruta e credenciais padrão são excluídos."),
+        "methodology": ("O ECHO combina fontes passivas (registros públicos, Certificate Transparency "
+                        "e arquivos históricos da web) com verificações ativas controladas (resolução DNS, sondagem de portas TCP, identificação de serviços web, "
+                        "inspeção de certificados TLS, crawling, análise de JavaScript e verificações não intrusivas de vulnerabilidades). As requisições ao alvo têm limite de taxa. "
+                        "Testes de negação de serviço, fuzzing, força bruta e credenciais padrão são excluídos."),
         "disclaimer": ("Resultados automatizados podem conter falsos positivos e não substituem um pentest manual. "
                        "Esta avaliação só deve ser feita em ativos que você possui ou tem autorização por escrito para testar."),
         "files": "Dados brutos", "flag_expired": "expirado", "flag_self_signed": "autoassinado",

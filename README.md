@@ -34,7 +34,7 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 
 - **Passive + light active recon** in one command, with a global **rate limit** (`--rate`, default 50 req/s)
   and a total **time budget** (`--max-minutes`).
-- **Three profiles** (`passive`, `standard`, `deep`) plus `--modules` / `--skip` for fine control.
+- **Five profiles** (`quick`, `passive`, `presales`, `standard`, `deep`) plus `--modules` / `--skip` for fine control. `standard` stays the default.
 - **Safe by default**: Nuclei runs non-intrusive template folders with DoS, fuzzing, brute-force and
   default-credential tags excluded; no exploitation modules.
 - **Resilient**: missing tools only skip their module, each module records `ok / empty / skipped / failed`
@@ -44,7 +44,8 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
   re-resolved over DNS-over-HTTPS and the port scan is skipped.
 - **Reports**: PDF (cover, executive summary, severity chart, module table, findings with details, attack
   surface tables, methodology) and JSON with a [documented stable schema](docs/REPORT_SCHEMA.md);
-  `en`, `pt-BR` or both; custom title, client, author and logo.
+  `en`, `pt-BR` or both; custom title, client, author and logo. Pre-sales **Raio-X** outputs (`raio-x.json`,
+  `report/raio-x.html`, `report/raio-x.pdf`) omit internal tool and vendor names from user-facing text.
 - **Pinned tool versions** in one file ([`scripts/versions.env`](scripts/versions.env)) shared by the native
   installer and the Dockerfile; prebuilt official binaries (no `go install @latest` breakage).
 - **REST API** (Go, stdlib only) with optional bearer token, concurrency limit and report download.
@@ -53,9 +54,9 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 
 | Module | Tool(s) | What it does | Touches the target? |
 |---|---|---|---|
-| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Passive subdomain enumeration (Certificate Transparency + public sources) | No |
+| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Parallel passive subdomain enumeration (Certificate Transparency + public sources) | No |
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolves A/AAAA/CNAME, keeps only resolvable hosts | DNS only |
-| `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) ports, connect scan without root, CDN-aware | Yes (rate-limited) |
+| `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) ports on already-resolved IPs, connect scan without root, CDN-aware | Yes (rate-limited) |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Live web services, status, title, server, technologies, CDN | Yes |
 | `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificates: expired, self-signed, hostname mismatch, untrusted, legacy TLS | Yes |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | Historical URLs (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | No |
@@ -64,14 +65,19 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Misconfiguration, exposure, panels, takeovers, SSL and DNS templates (low+); deep adds the `recommended` profile and info | Yes |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Web server checks (deep only, DoS tuning excluded, time-boxed) | Yes |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Passive baseline scan (deep + `--zap`, needs `zap-baseline.py`) | Yes |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | Phase A JSON + HTML/PDF (`quick`). Also generates Phase B/C HTML/PDF/JSON on `presales`, `standard`, `deep` | Handshake + one GET |
 
 ## Profiles
 
 | Profile | Modules | Use it for |
 |---|---|---|
+| `quick` | TLS handshake and one GET on the apex, plus crt.sh, DNS, InternetDB and a DeHashed count. No crawl, port scan, Nuclei, Nikto or ZAP | Pre-sales demo / quick Raio-X. A few minutes; `--max-minutes` defaults to 5 |
 | `passive` | subdomains, dns, urls | OSINT only; no HTTP traffic to the target |
+| `presales` | subdomains, dns, ports (11 critical ports), web, tls, nuclei | Fast pre-sales scan (~3–4 min): `--max-minutes` 10, Nuclei 5m, writes Phase B |
 | `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review |
 | `deep` | + ports (top 1000), nuclei `recommended` profile (CVEs), nikto, zap\* | Authorized assessments with a maintenance window |
+
+`standard` stays the default. `quick` writes phase A (`raio-x.json`) incrementally; `presales` and `standard` write phase B (initial report); and `deep` writes phase C (full export for LUCID, with no call to LUCID). Every Raio-X phase also writes `report/raio-x.html` and `report/raio-x.pdf` without exposing internal tool or provider names. Override with `--raio-x quick|initial|full|off` (`--report` is an alias and does not change `--format`). Collectors inside each phase run in parallel while preserving deterministic output order, and phases B/C reuse the per-domain cache (`ECHO_CACHE_TTL_HOURS`, default 24). See [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requirements
 
@@ -100,6 +106,37 @@ sudo ./scripts/install.sh        # system packages + pinned tool binaries in /us
 Without root: `PREFIX=$HOME/.local SKIP_SYSTEM_PACKAGES=1 ./scripts/install.sh` (install `jq`, `libpcap` and
 `python3-reportlab` yourself). `./recon.sh --install` is a shortcut for the installer.
 
+### Validate on Docker Desktop (Windows)
+
+These commands do not scan third-party domains. The test uses mocks and documentation addresses
+(RFC 5737 `192.0.2.0/24` and `2001:db8::/32`). From PowerShell, at the repo root, on branch `echo-viva`:
+
+```powershell
+docker build -t echo-scanner .
+docker run --rm echo-scanner --version
+docker run --rm echo-scanner -d example.com --dry-run --no-banner
+docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_port_targets.sh
+```
+
+The image entrypoint forwards every argument except `serve` to `recon.sh`, so the test overrides it with
+`--entrypoint bash`. `docker build` is what puts the fix into the image used for real scans; the test
+mounts this branch and checks the target list.
+
+What should pass:
+
+- `hosts/port_targets.txt` contains only IPs (or one sanitized hostname when DNS did not run), with no `http://` and no CR.
+- `ports.txt` is `host:port` again. naabu sees the IP; `hosts/ip_host.tsv` restores the name.
+- With nothing resolvable, module `ports` is `empty`, the warning is `nenhum alvo resolvível para varredura de portas`, and the process exits successfully. Later stages and the report still run.
+
+The API (`echo-api` on `127.0.0.1:8080`, `output/` mounted at `/app/output`) runs the same `recon.sh`. After a
+scan you are authorized to run, open `status.json`: `ports` must be `ok` or `empty`, never `failed` with
+`no valid ipv4 or ipv6 targets`. The list handed to naabu is `hosts/port_targets.txt`.
+
+On Windows, `.gitattributes` forces `eol=lf` for text files. Without that, a CRLF checkout breaks the
+container (`/usr/bin/env: 'bash\r'`).
+
+Without Docker, on a machine that has `jq` and `bash`: `bash tests/test_port_targets.sh`.
+
 ## Usage
 
 ```bash
@@ -126,12 +163,14 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 |---|---|---|
 | `-d, --domain` | — | Target domain (required) |
 | `-o, --output DIR` | `$ECHO_OUTPUT_DIR`, `/app/output` (Docker) or `./output` | Output root |
-| `-p, --profile` | `standard` | `passive`, `standard`, `deep` |
+| `-p, --profile` | `standard` | `quick`, `passive`, `presales`, `standard`, `deep` |
 | `-m, --modules LIST` | profile | Comma-separated module list (overrides profile) |
 | `--skip LIST` | — | Modules to skip |
 | `--rate N` | `50` | Requests/s sent to the target (dnsx, naabu, httpx, katana, nuclei) |
 | `--top-ports N` | 100 / 1000 (deep) | `100` or `1000` |
-| `--max-minutes N` | `60` | Time budget; remaining modules are skipped once exceeded |
+| `--ports LIST` | `ECHO_CRITICAL_PORTS` on `presales` | Explicit comma-separated port list for naabu (e.g. `80,443,8080`) |
+| `--max-minutes N` | `60` (`5` `quick`, `10` `presales`) | Time budget; remaining modules are skipped once exceeded |
+| `--raio-x` | `auto` | `quick` (phase A), `initial` (phase B), `full` (phase C) or `off`. `auto` follows the profile |
 | `--zap` | off | Enable ZAP baseline (deep profile) |
 | `--dry-run` | — | Print the plan and dependency check, send no traffic |
 | `--check-deps` | — | Check installed tools and exit |
@@ -180,10 +219,11 @@ docker run --rm -p 127.0.0.1:8080:8080 -e ECHO_API_TOKEN="$(openssl rand -hex 24
 | Method & path | Description |
 |---|---|
 | `GET /api/health` | Liveness + number of running scans (no auth) |
-| `POST /api/scans` | Start a scan. Body: `{"domain":"example.com","profile":"standard","report_lang":"both","format":"both","client":"…","author":"…","title":"…"}` (only `domain` is required). Returns `202` with `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
+| `POST /api/scans` | Start a scan. Body: `{"domain":"example.com","profile":"presales","report_lang":"both","format":"both","client":"…","author":"…","title":"…"}` (`profile`: `quick\|passive\|presales\|standard\|deep`, optional `raio_x`; only `domain` is required). Returns `202` with `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
 | `GET /api/scans` | List scan IDs |
 | `GET /api/scans/{id}` | While running: status + module progress. When finished: full JSON result (subdomains, hosts, urls, js, vulns, nikto, zap, report_files) |
 | `GET /api/scans/{id}/report?format=pdf\|json&lang=en\|pt-BR` | Download the generated report |
+| `GET /api/scans/{id}/raio-x` | Return the live or final `raio-x.json` (`Cache-Control: no-store`) |
 
 ```bash
 TOKEN=…; API=http://127.0.0.1:8080
@@ -207,6 +247,8 @@ output/recon-example.com-2026-11-25-120000/
 ├── hosts/
 │   ├── dns.json             # dnsx JSON (A/AAAA/CNAME)
 │   ├── resolved.txt         # resolvable hosts
+│   ├── port_targets.txt     # IPs (or sanitized hosts) passed to naabu
+│   ├── ip_host.tsv          # IP and host, used to rewrite output as host:port
 │   ├── ports.txt            # host:port open (after all-open filter)
 │   ├── ports_all_open.txt   # hosts answering on ≥80% of ports (firewall/WAF/tarpit)
 │   ├── httpx.json           # web probe details
@@ -218,21 +260,27 @@ output/recon-example.com-2026-11-25-120000/
 ├── js/endpoints.txt         # endpoints extracted from JS
 ├── vulns/nuclei.json|.txt   # Nuclei findings (JSONL + text)
 ├── vulns/nikto_*.json       # Nikto (deep)
-└── report/report-<lang>.pdf|.json
+├── raio-x.json              # Raio-X live/final structured JSON (phases A/B/C)
+└── report/
+    ├── report-<lang>.pdf|.json
+    └── raio-x.html|.pdf     # Executive Raio-X HTML & PDF (no tool/vendor names)
 ```
 
 ## Configuration
 
 Environment variables (CLI flags take precedence): `ECHO_OUTPUT_DIR`, `ECHO_PROFILE`, `ECHO_RATE`,
-`ECHO_TOP_PORTS`, `MAX_SCAN_MINUTES`, `REPORT_LANG`, `REPORT_FORMAT`, `REPORT_TITLE`, `REPORT_CLIENT`,
-`REPORT_AUTHOR`, `REPORT_LOGO`, `NO_COLOR`, `NO_BANNER`, plus tuning knobs:
+`ECHO_TOP_PORTS`, `ECHO_PORTS`, `ECHO_CRITICAL_PORTS`, `ECHO_RAIOX`, `MAX_SCAN_MINUTES`, `REPORT_LANG`,
+`REPORT_FORMAT`, `REPORT_TITLE`, `REPORT_CLIENT`, `REPORT_AUTHOR`, `REPORT_LOGO`, `NO_COLOR`, `NO_BANNER`,
+plus tuning knobs (API keys and Raio-X options in [`.env.example`](.env.example) and [docs/RAIO-X.md](docs/RAIO-X.md)):
 
 | Variable | Default | Meaning |
 |---|---|---|
+| `ECHO_CRITICAL_PORTS` | `21,22,25,80,443,445,3306,3389,5432,8080,8443` | Ports scanned by the `presales` profile when `--top-ports` is omitted |
+| `HTTPX_THREADS` / `HTTPX_TIMEOUT` / `HTTPX_RETRIES` | `10` / `15` / `2` | Web probe concurrency, per-request timeout (s) and retries |
 | `URLS_MAX` | `20000` | Max historical URLs kept |
 | `JS_MAX` | `150` | Max JavaScript files downloaded for endpoint extraction |
 | `CRAWL_DURATION` | `5m` | Max katana crawl time |
-| `NUCLEI_TIMEOUT_MIN` | `20` | Nuclei time limit (minutes) |
+| `NUCLEI_TIMEOUT_MIN` | `20` (`5` on `presales`) | Nuclei time limit (minutes) |
 | `NUCLEI_SEVERITY` | `low,medium,high,critical` (standard) / `info,…` (deep) | Severities reported |
 | `NUCLEI_EXCLUDE_TAGS` | `dos,fuzz,…,default-login,…` | Tags never run |
 | `PORTS_ALLOPEN_PCT` | `80` | % of scanned ports open that marks a host as "answers everything" |
@@ -248,6 +296,7 @@ Environment variables (CLI flags take precedence): `ECHO_OUTPUT_DIR`, `ECHO_PROF
 | `httpx` module skipped: *"ausente ou é o httpx do Python"* | The Python `httpx` CLI shadows ProjectDiscovery's. Install PD httpx (`scripts/install.sh`) and put it first in `PATH` |
 | Every host shows all ports open | A firewall/WAF/tarpit answers every SYN. ECHO trims those hosts to 80/443 and lists them in `hosts/ports_all_open.txt` |
 | *"proxy fake-IP (198.18.0.0/15)"* and `ports` skipped | Your network resolves everything to a transparent proxy (common in sandboxes/VPN clients). ECHO re-resolves hosts via DoH, but ports cannot be trusted there: run from a normal network or set `ECHO_FORCE_PORTS=true` |
+| `ports` shows `no valid ipv4 or ipv6 targets` | naabu could not turn the input list into IPs. As of rev 2026.12.0 the stage sends the IPs already resolved (`hosts/port_targets.txt`). If there is really no target, the module is `empty` with the warning "nenhum alvo resolvível para varredura de portas" and the scan continues. Rebuild the image (`docker build -t echo-scanner .`) |
 | `subdomains` shows `crt.sh:0` | crt.sh is often overloaded (HTTP 502). ECHO retries 4×; other sources still run |
 | Few subdomains | Add API keys to `~/.config/subfinder/provider-config.yaml` |
 | No PDF, only JSON | `reportlab` missing: `apt install python3-reportlab` (or `pip install --user reportlab`) |
@@ -257,8 +306,10 @@ Environment variables (CLI flags take precedence): `ECHO_OUTPUT_DIR`, `ECHO_PROF
 ## Contributing
 
 1. Create a branch, keep changes focused, and update `CHANGELOG.md`.
-2. Run the same checks as CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh`, `go vet ./api && go test ./api`,
-   `ruff check report tests`, and `python3 tests/make_fixture.py /tmp/fx && python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both`.
+2. Run the same checks as CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh tests/test_quick_profile.sh`,
+   `bash tests/test_port_targets.sh && bash tests/test_quick_profile.sh`, `go vet ./api && go test ./api`,
+   `ruff check report tests`, `python3 -m unittest discover -s tests -p 'test_*.py'`, and
+   `python3 tests/make_fixture.py /tmp/fx && python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both`.
 3. To bump a tool, edit `scripts/versions.env`, rebuild the image and run a scan against a domain you own.
 4. Use `example.com` (and RFC 5737 IPs) in docs, tests and samples — never real client data.
 
