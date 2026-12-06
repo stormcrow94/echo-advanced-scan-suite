@@ -2,10 +2,23 @@
 
 Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
-## [2026.12.0] - 2026-12-04
+## [2026.12.0] - 2026-12-06
 
 ### Adicionado
-- **Raio-X de Exposição** para a pré-venda da VIVA, em três fases com JSON Schema 1.0 em `docs/schemas/` e exemplos em `docs/examples/`. O perfil `quick` (antes do `passive` na tabela; o `standard` segue como padrão) grava a fase A aos poucos, com `status: running` até `complete`. O `standard` grava a fase B e o `deep` a fase C. `--raio-x` (atalho `--report`) escolhe a fase sem mexer no `--format`.
+- **Perfil `presales`** (`subdomains dns ports web tls nuclei`) focado em pré-venda rápida, mantendo `standard` (top 100, todos os 9 módulos) e `deep` intactos: escaneia as 11 portas críticas de `ECHO_CRITICAL_PORTS` (`21,22,25,80,443,445,3306,3389,5432,8080,8443`, aceitando `--ports` explícito), `--max-minutes` padrão `10`, `NUCLEI_TIMEOUT_MIN` padrão `5`, suporte completo na API (`/api/scans`) e entrega da Fase B do Raio-X.
+- **Raio-X executivo completo em HTML e PDF (`report/raio-x.html` e `report/raio-x.pdf`)** com view-model compartilhado (`report/raiox/view.py`) espelhando os blocos de `raio-x.json` na paleta VIVA (`#030d48`, `#5808fd`, `#0f5af1`, `#9601f8`, Montserrat e Open Sans). O PDF padrão do ECHO (`report/echo_report.py`) preserva as cores originais da capa (`#0B1220` / `#00E5A8`).
+- **Paralelismo determinístico:** fontes de `subdomains` (`subfinder`, `findomain`, `crt.sh`) executam em paralelo no `recon.sh`, e os coletores das fases A, B e C do Raio-X rodam em `ThreadPoolExecutor` com locks em cache/publicador (`report/raiox/io.py`) e mesclagem segura de TLS/SSL Labs (`tests/test_raiox_parallel.py`).
+- **Raio-X de Exposição** para a pré-venda da VIVA, em três fases com JSON Schema 1.0 em `docs/schemas/` e exemplos em `docs/examples/`. O perfil `quick` (antes do `passive` na tabela; o `standard` segue como padrão) grava a fase A aos poucos, com `status: running` até `complete`. `presales` e `standard` gravam a fase B e `deep` grava a fase C. `--raio-x` (atalho `--report`) escolhe a fase sem mexer no `--format`.
+- **Testes automatizados adicionais:** `tests/test_quick_profile.sh`, `tests/test_raiox_parallel.py`, `tests/test_raiox_render.py` e `tests/test_http_and_cert.py`.
+
+### Alterado
+- **Privacidade nos relatórios finais:** removidos nomes de ferramentas de varredura e provedores externos dos textos voltados ao cliente em `raio-x.html`, `raio-x.pdf`, `report-*.pdf`, textos traduzidos do `report-*.json` e `report/viva_catalog.json` (validado por `test_reports_do_not_mention_tool_names`).
+- **Sondagem web (`httpx`) mais resiliente:** flags `-t 10 -timeout 15 -retries 2` (configuráveis por `HTTPX_THREADS`, `HTTPX_TIMEOUT` e `HTTPX_RETRIES`).
+- **DeHashed fallback:** quando `email:@domínio` retorna HTTP 200 vazio (`total: 0`) mas `domain:` traz e-mails `@domínio`, a contagem principal passa a usar `domain_filtered`.
+
+### Corrigido
+- **Pós-quântico e preview de achados:** alvos de `collect_pqc` filtrados apenas para `https://`, strings `<NULL>`/`none` de grupo TLS 1.3 normalizadas para vazio, re-sonda automática quando cache TLS não possui algoritmo do certificado, descarte de entradas `!ServFail`/não-IP no `dnstwist`, e fallback de descrição/remediação/evidência na prévia da fase B via `tags`/severidade.
+- **Dockerfile (permissões e templates do Nuclei):** diretório do `waymore` no venv recebe `chown recon:recon` (evitando falha de escrita ao baixar `collinfo.json`), download de `nuclei-templates` movido para antes das cópias de código e com fallback automático via tarball (`codeload.github.com`) quando `api.github.com` retorna 403 rate-limit.
 - Fase A: superfície (crt.sh + DNS), portas e CVEs pelo Shodan InternetDB, contagem de credenciais no DeHashed, reputação, indicador pós-quântico e próximos passos lidos de `report/viva_catalog.json`.
 - Fase B: sumário do relatório que já existia, três achados com evidência, descrição e correção, `+N achados ocultos`, e-mail (SPF com o limite de 10 lookups, DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, DNSSEC, CAA, STARTTLS, RDAP), cabeçalhos, domínios parecidos e o detalhe pós-quântico por host. SSL Labs só nesta fase.
 - Fase C: export documentado para o LUCID (todos os achados, ciclo de vida das credenciais, VIPs, ZAP), sem chamada ao LUCID.

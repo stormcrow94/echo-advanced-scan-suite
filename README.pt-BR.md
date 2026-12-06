@@ -34,7 +34,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 
 - **Recon passivo + ativo leve** em um comando, com **limite global de taxa** (`--rate`, padrão 50 req/s) e
   **orçamento de tempo** total (`--max-minutes`).
-- **Quatro perfis** (`quick`, `passive`, `standard`, `deep`) e `--modules` / `--skip` para controle fino. O `standard` continua sendo o padrão.
+- **Cinco perfis** (`quick`, `passive`, `presales`, `standard`, `deep`) e `--modules` / `--skip` para controle fino. O `standard` continua sendo o padrão.
 - **Seguro por padrão**: o Nuclei roda pastas de templates não intrusivos, com tags de DoS, fuzzing, força bruta e
   credenciais padrão excluídas; não há módulos de exploração.
 - **Resiliente**: ferramenta ausente só pula o módulo dela; cada módulo grava `ok / empty / skipped / failed` no
@@ -44,7 +44,8 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
   são re-resolvidos via DNS-over-HTTPS e a varredura de portas é pulada.
 - **Relatórios**: PDF (capa, sumário executivo, gráfico de severidade, tabela de módulos, achados com detalhes,
   superfície de ataque, metodologia) e JSON com [schema estável documentado](docs/REPORT_SCHEMA.md); `en`, `pt-BR`
-  ou ambos; título, cliente, autor e logo personalizáveis.
+  ou ambos; título, cliente, autor e logo personalizáveis. Os entregáveis executivos do **Raio-X** (`raio-x.json`,
+  `report/raio-x.html`, `report/raio-x.pdf`) não expõem nomes de ferramentas ou provedores externos nos textos visíveis.
 - **Versões fixadas** em um único arquivo ([`scripts/versions.env`](scripts/versions.env)), usado pelo instalador
   nativo e pelo Dockerfile; binários oficiais pré-compilados (sem quebras de `go install @latest`).
 - **API REST** (Go, só stdlib) com token bearer opcional, limite de concorrência e download do relatório.
@@ -53,7 +54,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 
 | Módulo | Ferramenta(s) | O que faz | Toca o alvo? |
 |---|---|---|---|
-| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Enumeração passiva de subdomínios (Certificate Transparency + fontes públicas) | Não |
+| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Enumeração passiva e paralela de subdomínios (Certificate Transparency + fontes públicas) | Não |
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolve A/AAAA/CNAME e mantém só hosts resolvíveis | Só DNS |
 | `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) portas nos IPs já resolvidos, connect scan sem root, ciente de CDN | Sim (com limite) |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN | Sim |
@@ -64,7 +65,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Templates de misconfiguration, exposições, painéis, takeover, SSL e DNS (low+); o deep adiciona o profile `recommended` e info | Sim |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Verificações do servidor web (só deep, sem testes de DoS, tempo limitado) | Sim |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Scan passivo baseline (deep + `--zap`, requer `zap-baseline.py`) | Sim |
-| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | JSON da fase A no perfil quick. Handshake TLS e um GET no apex | Handshake + um GET |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`). Também gera HTML/PDF/JSON das fases B/C em `presales`, `standard` e `deep` | Handshake + um GET |
 
 ## Perfis
 
@@ -72,10 +73,11 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 |---|---|---|
 | `quick` | Handshake TLS e um GET no apex, mais crt.sh, DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Demonstração de pré-venda / Raio-X rápido. Poucos minutos; `--max-minutes` padrão 5 |
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
+| `presales` | subdomains, dns, ports (11 portas críticas), web, tls, nuclei | Scan rápido para pré-venda (~3–4 min): `--max-minutes` 10, Nuclei 5 min, grava a fase B |
 | `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
 
-O `standard` continua sendo o padrão. O `quick` é o perfil de pré-venda e grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim. O `standard` também grava a fase B (relatório inicial) e o `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). As fases B e C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h) e não repetem as até duas buscas do DeHashed. O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
+O `standard` continua sendo o padrão. O `quick` grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim; `presales` e `standard` gravam a fase B (relatório inicial); e `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). Toda fase também gera `report/raio-x.html` e `report/raio-x.pdf` sem citar ferramentas ou provedores externos. A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). Os coletores de cada fase rodam em paralelo mantendo a ordem determinística, e as fases B/C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h). O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
 
 ## Requisitos
 
@@ -161,12 +163,13 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 |---|---|---|
 | `-d, --domain` | — | Domínio alvo (obrigatório) |
 | `-o, --output DIR` | `$ECHO_OUTPUT_DIR`, `/app/output` (Docker) ou `./output` | Diretório raiz de saída |
-| `-p, --profile` | `standard` | `quick`, `passive`, `standard`, `deep` |
+| `-p, --profile` | `standard` | `quick`, `passive`, `presales`, `standard`, `deep` |
 | `-m, --modules LISTA` | do perfil | Módulos separados por vírgula (substitui o perfil) |
 | `--skip LISTA` | — | Módulos a pular |
 | `--rate N` | `50` | Requisições/s ao alvo (dnsx, naabu, httpx, katana, nuclei) |
 | `--top-ports N` | 100 / 1000 (deep) | `100` ou `1000` |
-| `--max-minutes N` | `60` (`5` no `quick`) | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
+| `--ports LISTA` | `ECHO_CRITICAL_PORTS` no `presales` | Lista explícita de portas para o naabu (ex.: `80,443,8080`) |
+| `--max-minutes N` | `60` (`5` `quick`, `10` `presales`) | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
 | `--raio-x` | `auto` | `quick` (fase A), `initial` (fase B), `full` (fase C) ou `off`. `auto` segue o perfil |
 | `--zap` | desligado | Habilita ZAP baseline (perfil deep) |
 | `--dry-run` | — | Mostra o plano e as dependências, sem enviar tráfego |
@@ -216,10 +219,11 @@ docker run --rm -p 127.0.0.1:8080:8080 -e ECHO_API_TOKEN="$(openssl rand -hex 24
 | Método e caminho | Descrição |
 |---|---|
 | `GET /api/health` | Saúde + número de scans em execução (sem autenticação) |
-| `POST /api/scans` | Inicia um scan. Corpo: `{"domain":"example.com","profile":"standard","report_lang":"both","format":"both","client":"…","author":"…","title":"…"}` (só `domain` é obrigatório). Retorna `202` com `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
+| `POST /api/scans` | Inicia um scan. Corpo: `{"domain":"example.com","profile":"presales","report_lang":"both","format":"both","client":"…","author":"…","title":"…"}` (`profile`: `quick\|passive\|presales\|standard\|deep`, `raio_x` opcional; só `domain` é obrigatório). Retorna `202` com `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
 | `GET /api/scans` | Lista os IDs de scan |
 | `GET /api/scans/{id}` | Em execução: status + progresso dos módulos. Finalizado: resultado JSON completo (subdomains, hosts, urls, js, vulns, nikto, zap, report_files) |
 | `GET /api/scans/{id}/report?format=pdf\|json&lang=en\|pt-BR` | Baixa o relatório gerado |
+| `GET /api/scans/{id}/raio-x` | Retorna o documento vivo/final `raio-x.json` (`Cache-Control: no-store`) |
 
 ```bash
 TOKEN=…; API=http://127.0.0.1:8080
@@ -255,21 +259,27 @@ output/recon-example.com-2026-11-25-120000/
 ├── js/endpoints.txt         # endpoints extraídos do JS
 ├── vulns/nuclei.json|.txt   # achados do Nuclei (JSONL + texto)
 ├── vulns/nikto_*.json       # Nikto (deep)
-└── report/report-<idioma>.pdf|.json
+├── raio-x.json              # JSON vivo/final do Raio-X (fases A/B/C)
+└── report/
+    ├── report-<idioma>.pdf|.json
+    └── raio-x.html|.pdf     # Raio-X executivo HTML & PDF (sem nomes de ferramentas)
 ```
 
 ## Configuração
 
 Variáveis de ambiente (as flags da CLI têm prioridade): `ECHO_OUTPUT_DIR`, `ECHO_PROFILE`, `ECHO_RATE`,
-`ECHO_TOP_PORTS`, `MAX_SCAN_MINUTES`, `REPORT_LANG`, `REPORT_FORMAT`, `REPORT_TITLE`, `REPORT_CLIENT`,
-`REPORT_AUTHOR`, `REPORT_LOGO`, `NO_COLOR`, `NO_BANNER`, além dos ajustes finos:
+`ECHO_TOP_PORTS`, `ECHO_PORTS`, `ECHO_CRITICAL_PORTS`, `ECHO_RAIOX`, `MAX_SCAN_MINUTES`, `REPORT_LANG`,
+`REPORT_FORMAT`, `REPORT_TITLE`, `REPORT_CLIENT`, `REPORT_AUTHOR`, `REPORT_LOGO`, `NO_COLOR`, `NO_BANNER`,
+além dos ajustes finos (chaves de API e opções do Raio-X em [`.env.example`](.env.example) e [docs/RAIO-X.md](docs/RAIO-X.md)):
 
 | Variável | Padrão | Significado |
 |---|---|---|
+| `ECHO_CRITICAL_PORTS` | `21,22,25,80,443,445,3306,3389,5432,8080,8443` | Portas do perfil `presales` quando `--top-ports` não é informado |
+| `HTTPX_THREADS` / `HTTPX_TIMEOUT` / `HTTPX_RETRIES` | `10` / `15` / `2` | Concorrência, timeout (s) e retentativas da sondagem web |
 | `URLS_MAX` | `20000` | Máximo de URLs históricas mantidas |
 | `JS_MAX` | `150` | Máximo de arquivos JS baixados para extrair endpoints |
 | `CRAWL_DURATION` | `5m` | Tempo máximo de crawling do katana |
-| `NUCLEI_TIMEOUT_MIN` | `20` | Limite de tempo do Nuclei (minutos) |
+| `NUCLEI_TIMEOUT_MIN` | `20` (`5` no `presales`) | Limite de tempo do Nuclei (minutos) |
 | `NUCLEI_SEVERITY` | `low,medium,high,critical` (standard) / `info,…` (deep) | Severidades reportadas |
 | `NUCLEI_EXCLUDE_TAGS` | `dos,fuzz,…,default-login,…` | Tags que nunca rodam |
 | `PORTS_ALLOPEN_PCT` | `80` | % das portas abertas que marca um host como "responde tudo" |
@@ -295,8 +305,9 @@ Variáveis de ambiente (as flags da CLI têm prioridade): `ECHO_OUTPUT_DIR`, `EC
 ## Contribuindo
 
 1. Crie um branch, mantenha as mudanças focadas e atualize o `CHANGELOG.md`.
-2. Rode as mesmas verificações da CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh`,
-   `bash tests/test_port_targets.sh`, `go vet ./api && go test ./api`, `ruff check report tests` e
+2. Rode as mesmas verificações da CI: `shellcheck -x recon.sh entrypoint.sh scripts/install.sh scripts/port_targets.sh tests/test_port_targets.sh tests/test_quick_profile.sh`,
+   `bash tests/test_port_targets.sh && bash tests/test_quick_profile.sh`, `go vet ./api && go test ./api`,
+   `ruff check report tests`, `python3 -m unittest discover -s tests -p 'test_*.py'` e
    `python3 tests/make_fixture.py /tmp/fx && python3 report/echo_report.py --scan-dir /tmp/fx/recon-example.com-2026-11-25-120000 --lang both`.
 3. Para atualizar uma ferramenta, edite `scripts/versions.env`, reconstrua a imagem e rode um scan contra um domínio seu.
 4. Use `example.com` (e IPs da RFC 5737) em docs, testes e exemplos — nunca dados reais de clientes.

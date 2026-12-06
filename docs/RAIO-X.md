@@ -10,13 +10,26 @@ Cada fase é um JSON com `schema_version` `1.0`, `phase`, `domain`, `generated_a
 
 | Fase | Quando sai | Arquivo vivo |
 |---|---|---|
-| A | perfil `quick`, ou `--raio-x quick` | `raio-x.json` (também `raio-x-a.json`) |
-| B | perfil `standard`, ou `--raio-x initial` | `raio-x.json` (também `raio-x-b.json`) |
-| C | perfil `deep`, ou `--raio-x full` | `raio-x.json` (também `raio-x-c.json`) |
+| A | perfil `quick`, ou `--raio-x quick` | `raio-x.json` (também `raio-x-a.json`, `report/raio-x.html` e `report/raio-x.pdf`) |
+| B | perfis `presales` ou `standard`, ou `--raio-x initial` | `raio-x.json` (também `raio-x-b.json`, `report/raio-x.html` e `report/raio-x.pdf`) |
+| C | perfil `deep`, ou `--raio-x full` | `raio-x.json` (também `raio-x-c.json`, `report/raio-x.html` e `report/raio-x.pdf`) |
 
-`--report quick|initial|full|off` é atalho de `--raio-x` e não altera `--format`. `auto` (padrão) segue a tabela. O perfil `passive` não emite Raio-X. `--raio-x off` desliga.
+`--report quick|initial|full|off` é atalho de `--raio-x` e não altera `--format`. `auto` (padrão) segue a tabela (`quick`→A, `presales`/`standard`→B, `deep`→C, `passive`→off). `--raio-x off` desliga.
 
-A fase A é regravada a cada módulo, em arquivo temporário no mesmo diretório e `rename`. Enquanto corre, `status` é `running`. No fim, `complete`. O site pode ler o arquivo montado em `output/` ou `GET /api/scans/{id}/raio-x` (cabeçalho `Cache-Control: no-store`). HTML e PDF ficam em `<scan>/report/` e usam a identidade da VIVA: azul-marinho `#030d48`, destaques `#5808fd`, `#0f5af1` e `#9601f8`, Montserrat e Open Sans.
+A fase A é regravada a cada módulo, em arquivo temporário no mesmo diretório e `rename` (com lock por PID/thread). Enquanto corre, `status` é `running`. No fim, `complete`. O site pode ler o arquivo montado em `output/` ou `GET /api/scans/{id}/raio-x` (cabeçalho `Cache-Control: no-store`).
+
+Ao fim de qualquer fase, o `report/raiox_cli.py` também gera **HTML e PDF executivos completos** em `<scan>/report/raio-x.html` e `<scan>/report/raio-x.pdf` (espelhando os blocos do JSON com a identidade visual da VIVA: `#030d48`, `#5808fd`, `#0f5af1`, `#9601f8`, Montserrat e Open Sans). Os relatórios voltados ao cliente final (`raio-x.html`, `raio-x.pdf` e os textos legíveis de `report-*.pdf`/`.json`) omitem nomes de ferramentas internas e provedores externos, regra verificada automaticamente em `tests/test_raiox_render.py`. O PDF padrão do ECHO (`report/echo_report.py`) preserva a capa escura original (`#0B1220` / `#00E5A8`).
+
+Os coletores das fases A, B e C rodam em paralelo (`ThreadPoolExecutor` com ordem determinística na saída e proteção de escrita no cache e na mesclagem de TLS/SSL Labs), assim como as fontes do módulo `subdomains` no `recon.sh`.
+
+### Perfil `presales` (Fase B rápida)
+
+Entre o `quick` (~1–2 min, só passivo + apex) e o `standard` completo (top 100 portas, `urls`, `crawl`, `js` e Nuclei de até 20 min), o perfil **`presales`** executa `subdomains dns ports web tls nuclei` focado em pré-venda (~3–4 min), preservando o `standard` e o `deep` intactos:
+
+- Portas limitadas às 11 portas críticas definidas em `ECHO_CRITICAL_PORTS` (`21,22,25,80,443,445,3306,3389,5432,8080,8443`, sobrescrevíveis por `--ports` ou `--top-ports`).
+- `--max-minutes` padrão `10` e `NUCLEI_TIMEOUT_MIN` padrão `5`.
+- Sondagem web do `httpx` ajustada para resiliência (`-t 10 -timeout 15 -retries 2`, via `HTTPX_THREADS`, `HTTPX_TIMEOUT` e `HTTPX_RETRIES`).
+- Gera normalmente `report/report-*.pdf|.json` e a Fase B completa do Raio-X (`raio-x.json`, `report/raio-x.html`, `report/raio-x.pdf`).
 
 ### Fase A — perfil `quick`
 
@@ -39,7 +52,8 @@ Reaproveita o scan do `standard` (a janela prática continua na casa de 20 a 30 
 - Três achados com evidência, descrição e correção, e o texto `+N achados ocultos`.
 - Total de e-mails únicos @domínio e os dois ou três vazamentos mais recentes da página, ordenados pela data do catálogo. Sem data, ficam no fim. Senha sempre mascarada. Coletânea marca `date_kind: publication` (data de divulgação, não a do vazamento original).
 - E-mail e DNS: SPF (incluindo a falha de mais de 10 lookups da RFC 7208), DKIM nos seletores comuns, DMARC (`p=none` e `rua`), MTA-STS, TLS-RPT, BIMI, DNSSEC (presença de DS, sem validar a cadeia inteira), CAA, STARTTLS e certificado nos MX, DNSBL e expiração do domínio via RDAP.
-- Cabeçalhos HTTP de segurança, domínios parecidos (dnstwist em modo `--registered`, só DNS; sem o binário, um gerador interno com o mesmo critério) e o pós-quântico por host.
+- **Superfície, aplicações e prévia:** alvos pós-quânticos filtrados apenas para `https://`, entradas de cache TLS sem algoritmo são re-sondadas e a prévia de achados da fase B gera fallback automático por severidade/tags caso o template omita descrição, remediação ou evidência.
+- **Cabeçalhos e lookalikes:** cabeçalhos HTTP de segurança, domínios parecidos (`dnstwist` em `--registered`, só DNS, descartando respostas `!ServFail` ou não-IP; sem o binário, um gerador interno com o mesmo critério) e o pós-quântico por host.
 
 ### Fase C — export do LUCID
 
@@ -54,7 +68,7 @@ As fases B e C não repetem as buscas do DeHashed. O cache das buscas fica em `o
 1. E-mails do domínio. `email:*@domínio` com `wildcard: true` começa o termo com curinga e a v2 responde `400 {"error": "Issue with query format"}` (não gasta crédito). A documentação não aceita wildcard e regex ao mesmo tempo, e o curinga não pode abrir o termo. O código tenta, nesta ordem, no máximo duas candidatas; a primeira que responder 200 é a contagem principal (`basis: email`):
    - `email:.*@domínio` com `regex: true` e `wildcard: false` (os pontos do domínio escapados, por exemplo `email:.*@jsl\.com\.br`);
    - `email:@domínio` com `regex: false` e `wildcard: false` (termo sem curinga, por exemplo `email:@jsl.com.br`).
-   Se as duas voltarem 400, o número principal passa a ser os e-mails `@domínio` filtrados da página do `domain:`, contados no cliente, com `basis: domain_filtered`. O `detail` inclui o corpo do erro da API. Não há terceira busca.
+   Se as duas voltarem 400 — ou se `email:@domínio` responder 200 com `total: 0` enquanto a consulta `domain:` traz e-mails `@domínio` —, o número principal passa a ser os e-mails `@domínio` filtrados da página do `domain:`, contados no cliente, com `basis: domain_filtered`. O `detail` inclui o corpo do erro da API quando aplicável. Não há terceira busca.
 2. Menções: `query` `domain:domínio`, sem curinga. O total vai em `credentials.mentions`, com o rótulo "registros que citam o domínio". Essa busca também conta combolists e registros que só citam o site, então o número fica inflado e não é a contagem de credenciais.
 
 As duas respostas ficam no mesmo cache do domínio. Erros 401, 403 (sem crédito) e 429 na busca de e-mail marcam o módulo `failed` e não gravam cache. Se só a busca `domain:` falha, a de e-mail permanece em cache e a próxima execução tenta de novo só a que faltou. Sem `DEHASHED_API_KEY`, fica `skipped`. A chave não vai para log, exceção, cache nem JSON. Senha e hash não são armazenados; a senha sai mascarada.
@@ -77,7 +91,7 @@ O risco de colher agora e decifrar depois está na troca de chaves, não na assi
 openssl s_client -groups X25519MLKEM768 -tls1_3 -connect host:443 -servername host
 ```
 
-Também medimos TLS 1.3, o algoritmo e o tamanho da chave do certificado (só informação) e o KEX do SSH exposto (`mlkem768x25519-sha256` ou `sntrup761x25519-sha512`). A recomendação no JSON é habilitar a troca híbrida e fazer o inventário criptográfico, com referência ao NIST FIPS 203.
+Também medimos TLS 1.3 (normalizando `<NULL>`/`none` para vazio quando não há grupo negociado), o algoritmo e o tamanho da chave do certificado (só informação) e o KEX do SSH exposto (`mlkem768x25519-sha256` ou `sntrup761x25519-sha512`). A recomendação no JSON é habilitar a troca híbrida e fazer o inventário criptográfico, com referência ao NIST FIPS 203.
 
 O Ubuntu 24.04 entrega OpenSSL 3.0.13. Esse CLI não conhece o grupo, que entrou no OpenSSL 3.5. A imagem compila o **3.5.10** (patch de 1º de dezembro de 2026 da linha LTS 3.5, suporte até 2030) em `/opt/openssl` e aponta `ECHO_OPENSSL` para ele. A libssl do sistema não é trocada, para os outros pacotes continuarem linkados na 3.0. Sem OpenSSL 3.5 no `PATH` (instalação nativa), o módulo pós-quântico fica `skipped` em vez de derrubar o scan.
 
@@ -96,10 +110,10 @@ docker build -t echo-scanner .
 docker run --rm --entrypoint /opt/openssl/bin/openssl echo-scanner version
 docker run --rm --entrypoint /opt/openssl/bin/openssl echo-scanner list -tls1_3 -tls-groups
 docker run --rm echo-scanner -d example.com -p quick --dry-run --no-banner
+docker run --rm echo-scanner -d example.com -p presales --dry-run --no-banner
 docker run --rm echo-scanner -d example.com --dry-run --no-banner
-docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_quick_profile.sh
-docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_port_targets.sh
-docker run --rm --user 0 --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner -lc "pip3 install --break-system-packages jsonschema && python3 -m unittest discover -s tests -p 'test_raiox*.py' && python3 tests/test_dehashed_cache.py"
+docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "bash tests/test_quick_profile.sh && bash tests/test_port_targets.sh"
+docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "pip install -q --target /tmp/pydeps jsonschema && PYTHONPATH=/tmp/pydeps python3 -m unittest discover -s tests -p 'test_*.py'"
 ```
 
 O que precisa aparecer:
@@ -107,8 +121,9 @@ O que precisa aparecer:
 - `openssl version` mostra `OpenSSL 3.5`.
 - A lista de grupos TLS 1.3 contém `X25519MLKEM768`.
 - O dry-run do `quick` lista só o módulo `raiox`, orçamento de 5 min e `Raio-X: quick`. Não lista `ports`, `crawl`, `nuclei`, `nikto` nem `zap`.
+- O dry-run do `presales` lista `subdomains dns ports web tls nuclei`, orçamento de 10 min e `Raio-X: initial`.
 - O dry-run sem `-p` continua `standard`, com `Raio-X: initial`.
-- O teste de portas continua passando (a correção do naabu).
+- Os testes de portas, perfis, paralelismo e renderização passam (`OK`).
 
 Um scan de verdade só em domínio autorizado, com `output/` montado em `/app/output` e a API em `127.0.0.1:8080`:
 

@@ -11,7 +11,7 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
 {
   "schema": "echo-report",
   "schema_version": "1.0",
-  "generator": { "name": "ECHO Advanced Scan Suite", "version": "2026.11" },
+  "generator": { "name": "ECHO Advanced Scan Suite", "version": "2026.12.0" },
   "language": "en",                       // "en" | "pt-BR"
   "report": {
     "title": "Reconnaissance & Exposure Assessment",
@@ -22,7 +22,7 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
   "scan": {
     "id": "recon-example.com-2026-11-25-120000",
     "target": "example.com",
-    "profile": "standard",                // quick | passive | standard | deep
+    "profile": "standard",                // quick | passive | presales | standard | deep
     "status": "completed",                // running | completed | failed
     "started_at": "2026-11-25T12:00:00-03:00",
     "finished_at": "2026-11-25T12:20:28-03:00",
@@ -79,7 +79,7 @@ Findings are sorted by severity (critical → unknown), then name and target.
 
 ## Raio-X (fases A, B e C)
 
-As contagens de credencial do Raio-X não ficam neste schema. O contrato é `docs/schemas/raio-x-fase-a-1.0.schema.json` (e os das fases B e C). O número principal é a busca `email:*@domínio`: `credentials.unique_emails` e `credentials.total` (registros dessa busca). `credentials.mentions.total` é a busca `domain:`, com o rótulo "registros que citam o domínio", e não substitui a contagem de e-mails. Nas fases B e C cada vazamento traz `breach_date`, `date_kind` (`breach` ou `publication`), `date_source` (`dehashed`, `hibp` ou `unknown`) e `description`.
+As contagens de credencial e exposições de pré-venda do Raio-X ficam em arquivos próprios (`raio-x.json`, além dos renderizadores executivos `report/raio-x.html` e `report/raio-x.pdf`), segundo os contratos `docs/schemas/raio-x-fase-a-1.0.schema.json`, `raio-x-fase-b-1.0.schema.json` e `raio-x-fase-c-1.0.schema.json`. Os textos legíveis entregues ao cliente final (`report-*.pdf`/`.json` e `raio-x.html`/`.pdf`) omitem nomes de ferramentas e provedores externos. O número principal de credenciais é a busca de e-mails do domínio (`credentials.unique_emails` e `credentials.total`), enquanto `credentials.mentions.total` representa registros que citam o domínio e não substitui a contagem de e-mails. Nas fases B e C cada vazamento traz `breach_date`, `date_kind` (`breach` ou `publication`), `date_source` (`dehashed`, `hibp` ou `unknown`) e `description`.
 
 Sample files built from fake `example.com` data: [`samples/report-en.json`](../samples/report-en.json),
 [`samples/report-pt-BR.json`](../samples/report-pt-BR.json).
