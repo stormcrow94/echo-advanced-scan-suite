@@ -4,6 +4,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import threading
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -23,13 +24,17 @@ def atomic_write_json(path: Path, doc: dict) -> None:
     """Grava JSON no mesmo diretório e troca o nome. Leitor não vê arquivo pela metade."""
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_name(path.name + ".tmp")
+    tmp = path.with_name(f".{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     payload = json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
-    with tmp.open("w", encoding="utf-8", newline="\n") as handle:
-        handle.write(payload)
-        handle.flush()
-        os.fsync(handle.fileno())
-    os.replace(tmp, path)
+    try:
+        with tmp.open("w", encoding="utf-8", newline="\n") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(tmp, path)
+    except Exception:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 class Publisher:
@@ -37,13 +42,15 @@ class Publisher:
         self.paths = [Path(p) for p in paths]
         self.clock = clock
         self.snapshots: list[dict] = []
+        self._lock = threading.Lock()
 
     def publish(self, doc: dict) -> dict:
-        doc["generated_at"] = iso_now(self.clock)
-        for path in self.paths:
-            atomic_write_json(path, doc)
-        self.snapshots.append(json.loads(json.dumps(doc)))
-        return doc
+        with self._lock:
+            doc["generated_at"] = iso_now(self.clock)
+            for path in self.paths:
+                atomic_write_json(path, doc)
+            self.snapshots.append(json.loads(json.dumps(doc)))
+            return doc
 
 
 def safe_domain(domain: str) -> str:
@@ -60,6 +67,7 @@ class DomainCache:
         self.dir = Path(root) / safe_domain(domain)
         self.ttl_seconds = float(ttl_hours) * 3600
         self.clock = clock
+        self._lock = threading.Lock()
 
     def _now(self) -> datetime:
         current = self.clock() if self.clock else datetime.now().astimezone()
@@ -74,11 +82,12 @@ class DomainCache:
 
     def get(self, name: str):
         path = self.path_for(name)
-        try:
-            data = json.loads(path.read_text(encoding="utf-8"))
-            fetched = datetime.fromisoformat(data["fetched_at"])
-        except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
-            return None
+        with self._lock:
+            try:
+                data = json.loads(path.read_text(encoding="utf-8"))
+                fetched = datetime.fromisoformat(data["fetched_at"])
+            except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError):
+                return None
         if fetched.tzinfo is None:
             fetched = fetched.replace(tzinfo=timezone.utc)
         if (self._now() - fetched).total_seconds() > self.ttl_seconds:
@@ -87,4 +96,5 @@ class DomainCache:
         return payload if isinstance(payload, dict) else None
 
     def put(self, name: str, payload: dict) -> None:
-        atomic_write_json(self.path_for(name), {"fetched_at": iso_now(self.clock), "payload": payload})
+        with self._lock:
+            atomic_write_json(self.path_for(name), {"fetched_at": iso_now(self.clock), "payload": payload})

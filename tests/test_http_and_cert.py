@@ -12,10 +12,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "report"))
 
 import raiox_helpers  # noqa: E402
-from raiox.collect import collect_internetdb  # noqa: E402
+from raiox.collect import _rows_to_domains, collect_internetdb, collect_pqc, pqc_targets_from_scan  # noqa: E402
 from raiox.http import USER_AGENT, Response, UrllibTransport  # noqa: E402
 from raiox.io import DomainCache  # noqa: E402
-from raiox.pqc import parse_openssl_text  # noqa: E402
+from raiox.phases import _preview, load_catalog  # noqa: E402
+from raiox.pqc import blank_host, parse_openssl_text  # noqa: E402
 
 
 class HeaderTransport:
@@ -101,6 +102,55 @@ class HttpAndCertTest(unittest.TestCase):
         ec = parse_openssl_text("PKEY: id-ecPublicKey, 256 (bit)\nProtocol version: TLSv1.3\n")
         self.assertEqual(ec["cert_algorithm"], "EC")
         self.assertEqual(ec["cert_bits"], 256)
+
+    def test_pqc_targets_filter_http_and_reprobe_incomplete_cache(self):
+        tmp = Path(self._tmpdir())
+        (tmp / "hosts").mkdir(parents=True)
+        (tmp / "hosts" / "alive.txt").write_text(
+            "http://plain.example.com\nhttp://plain.example.com:8080\nhttps://app.example.com:8443\n",
+            encoding="utf-8",
+        )
+        (tmp / "hosts" / "ports.txt").write_text("", encoding="utf-8")
+        targets = pqc_targets_from_scan(tmp, "example.com", limit=5)
+        self.assertEqual(
+            targets,
+            [{"host": "example.com", "port": 443, "kind": "tls"}, {"host": "app.example.com", "port": 8443, "kind": "tls"}],
+        )
+
+        cache = DomainCache(tmp / "cache", "example.com", 24, raiox_helpers.clock)
+        stale = blank_host("example.com", 443, "tls")
+        stale.update({"probed": True, "tls13": True, "hybrid": True, "group": "X25519MLKEM768"})
+        cache.put("pqc-tls-example.com-443", stale)
+        probes = raiox_helpers.FakeProbes(hybrid=True)
+        status, extra = collect_pqc(
+            [{"host": "example.com", "port": 443, "kind": "tls"}],
+            probes,
+            load_catalog()["post_quantum"],
+            cache,
+        )
+        self.assertEqual(status, "ok")
+        self.assertEqual(probes.tls_calls, [("example.com", 443)])
+        self.assertEqual(extra["post_quantum"]["hosts"][0]["cert_algorithm"], "RSA")
+
+    def test_pqc_null_group_dnstwist_servfail_and_preview_fallback(self):
+        parsed = parse_openssl_text("Protocol version: TLSv1.3\nNegotiated TLS1.3 group: <NULL>\n")
+        self.assertEqual(parsed["group"], "")
+
+        domains = _rows_to_domains("example.com", [
+            {"domain": "examp1e.com", "dns_a": ["!ServFail"], "fuzzer": "homoglyph"},
+            {"domain": "examp1e2.com", "dns_a": ["!ServFail", "192.0.2.10"], "fuzzer": "homoglyph"},
+        ])
+        self.assertEqual(domains, [{"domain": "examp1e2.com", "dns_a": ["192.0.2.10"], "fuzzer": "homoglyph"}])
+
+        prev = _preview([
+            {"id": "aspx-debug-mode", "source": "nuclei", "severity": "medium", "name": "ASP.NET Debugging Enabled",
+             "target": "https://portal.example.com/Foobar-debug.aspx", "description": "", "remediation": "", "evidence": []},
+        ])
+        self.assertEqual(len(prev["visible"]), 1)
+        self.assertEqual(prev["hidden_count"], 0)
+        self.assertTrue(prev["visible"][0]["description"])
+        self.assertTrue(prev["visible"][0]["remediation"])
+        self.assertEqual(prev["visible"][0]["evidence"], ["https://portal.example.com/Foobar-debug.aspx"])
 
     def _tmpdir(self):
         import tempfile

@@ -24,9 +24,9 @@ MAX_REQUESTS = 2
 MAX_EMAIL_ATTEMPTS = 2
 
 _STATUS_DETAIL = {
-    401: "DeHashed recusou a autenticação (401).",
-    403: "DeHashed sem crédito (403).",
-    429: "DeHashed limitou a taxa (429).",
+    401: "Base de credenciais recusou a autenticação (401).",
+    403: "Base de credenciais sem crédito (403).",
+    429: "Base de credenciais limitou a taxa (429).",
 }
 
 
@@ -178,17 +178,17 @@ class DehashedClient:
         try:
             resp = self.transport.request("POST", API_URL, headers, body, 20)
         except Exception:
-            return None, "Falha de rede ao falar com o DeHashed. A chave não foi registrada.", 0
+            return None, "Falha de rede ao consultar base de credenciais. A chave não foi registrada.", 0
         if resp.status == 400:
             return None, f"400 {_error_body(resp.body)}", 400
         if resp.status in _STATUS_DETAIL:
             return None, _STATUS_DETAIL[resp.status], resp.status
         if resp.status != 200:
-            return None, f"DeHashed respondeu {resp.status}. {_error_body(resp.body)}", resp.status
+            return None, f"Base de credenciais respondeu {resp.status}. {_error_body(resp.body)}", resp.status
         try:
             data = json.loads(resp.body.decode("utf-8", "replace"))
         except (UnicodeError, json.JSONDecodeError):
-            return None, "Resposta do DeHashed não é JSON.", resp.status
+            return None, "Resposta da base de credenciais não é JSON.", resp.status
         entries = [mask_entry(item) for item in (data.get("entries") or []) if isinstance(item, dict)]
         try:
             total = int(data.get("total") or 0)
@@ -213,7 +213,7 @@ class DehashedClient:
         if not key:
             return DehashedResult(
                 status="skipped",
-                detail="DEHASHED_API_KEY ausente. Nenhuma consulta foi feita.",
+                detail="Chave da base de credenciais ausente. Nenhuma consulta foi feita.",
                 total=None,
                 unique_emails=None,
                 balance=None,
@@ -261,7 +261,9 @@ class DehashedClient:
             }
             self._store(mentions=mentions)
         if email and email.get("basis") == "email" and not email.get("rejected"):
-            return self._email_result(domain, email, requests, requests == 0, mentions)
+            mention_entries = domain_entries(list((mentions or {}).get("entries") or []), domain)
+            if (email.get("total") or 0) > 0 or not mention_entries:
+                return self._email_result(domain, email, requests, requests == 0, mentions)
         return self._filtered_result(domain, email or {}, mentions, requests, requests == 0)
 
     def _try_email(self, domain: str, key: str):
@@ -335,6 +337,11 @@ class DehashedClient:
         detail = "Contagem filtrada dos registros domain:, sem crédito extra na busca de e-mail."
         if errors:
             detail = "Busca de e-mail recusada (400): " + " | ".join(str(item) for item in errors) + ". " + detail
+        elif email.get("basis") == "email" and not (email.get("total") or 0):
+            detail = (
+                f"Busca {email.get('query') or 'email'} retornou 0 registros; "
+                "contagem filtrada dos registros domain:."
+            )
         if cached:
             detail = "Resultado em cache. Nenhum crédito novo. " + detail
         mentions_total = None if not mentions else mentions.get("total")

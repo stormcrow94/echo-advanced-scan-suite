@@ -205,7 +205,7 @@ run_recon() {
         fi
     done
     mkdir -p "$out"
-    if ! env PATH="$MOCK:$PATH" "${envs[@]}" "$ROOT/recon.sh" -d example.com --format none --no-banner -o "$out" "${flags[@]}" \
+    if ! env PATH="$MOCK:$PATH" "${envs[@]}" "$ROOT/recon.sh" -d example.com --raio-x off --format none --no-banner -o "$out" "${flags[@]}" \
         >"$out/stdout.txt" 2>"$out/stderr.txt"; then
         echo "--- stdout ---" >&2
         cat "$out/stdout.txt" >&2 || true
@@ -272,5 +272,13 @@ scan_fatal="$(find "$TMP/scan-fatal" -mindepth 1 -maxdepth 1 -type d -name 'reco
 [[ "$(jq -r '.modules[] | select(.name=="ports") | .status' "$scan_fatal/status.json")" == "empty" ]] || fail "FTL do naabu ficou failed"
 [[ "$(jq -r '.modules[] | select(.name=="ports") | .detail' "$scan_fatal/status.json")" == "nenhum alvo resolvível para varredura de portas" ]] || fail "FTL sem aviso em português"
 if grep -q '\[✖\] ports:' "$scan_fatal/recon.log"; then fail "FTL ainda aparece como erro"; fi
+
+# 5) Perfil presales usa portas críticas (-p) em vez de -top-ports.
+rm -f "$TMP/naabu-pre.args"
+run_recon "$TMP/scan-pre" DNS_FIXTURE="$TMP/fixture-ok.json" NAABU_ARGS="$TMP/naabu-pre.args" NAABU_MODE=ips \
+    -- -p presales -m dns,ports
+grep -qx -- '-p' "$TMP/naabu-pre.args" || fail "presales sem -p no naabu"
+grep -qx -- '21,22,25,80,443,445,3306,3389,5432,8080,8443' "$TMP/naabu-pre.args" || fail "portas críticas ausentes no naabu"
+if grep -qx -- '-top-ports' "$TMP/naabu-pre.args"; then fail "presales usou -top-ports"; fi
 
 echo "ok: lista de alvos, regravação e lista vazia"

@@ -21,10 +21,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from i18n import t  # noqa: E402
-from viva_theme import BLUE, MAGENTA, NAVY, VIOLET, font_file  # noqa: E402
+from viva_theme import font_file  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
-GENERATOR_VERSION = "2026.11"
+GENERATOR_VERSION = "2026.12.0"
 SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"]
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 REPO_ROOT = Path(__file__).resolve().parent.parent
@@ -251,9 +251,19 @@ def localize_modules(mods: list[dict], lang: str, n: dict) -> list[dict]:
                 m["detail"] = t(lang, f"md_{name}", n=n[name])
         elif lang == "en":
             d = m["detail_raw"]
-            for a, b in (("ferramenta ausente", "missing tool"), ("orçamento de tempo", "time budget"),
-                         ("esgotado", "exhausted"), ("erro do nuclei", "nuclei error"),
-                         ("zap-baseline.py ausente ou orçamento esgotado", "zap-baseline.py missing or time budget exhausted")):
+            if d.startswith("ferramenta ausente"):
+                d = "missing dependency"
+            for a, b in (("orçamento de tempo", "time budget"),
+                         ("esgotado", "exhausted"), ("erro do nuclei", "vulnerability check error"),
+                         ("zap-baseline.py ausente ou orçamento esgotado", "web baseline dependency missing or time budget exhausted")):
+                d = d.replace(a, b)
+            m["detail"] = d
+        else:
+            d = m["detail_raw"]
+            if d.startswith("ferramenta ausente"):
+                d = "dependência ausente"
+            for a, b in (("erro do nuclei", "erro na verificação de vulnerabilidades"),
+                         ("zap-baseline.py", "baseline web")):
                 d = d.replace(a, b)
             m["detail"] = d
         out.append(m)
@@ -360,9 +370,8 @@ SEV_COLORS = {
     "critical": "#7B1FA2", "high": "#D32F2F", "medium": "#F57C00",
     "low": "#FBC02D", "info": "#1E88E5", "unknown": "#757575", "none": "#2E7D32",
 }
-ACCENT = BLUE
-DARK = NAVY
-HIGHLIGHT = VIOLET
+ACCENT = "#00E5A8"
+DARK = "#0B1220"
 MUTED = "#5B6577"
 
 
@@ -436,7 +445,7 @@ def render_pdf(model: dict, out_path: Path, logo: str | None) -> None:
     h1 = ParagraphStyle("h1", parent=body, fontName=heading, fontSize=16, leading=20, spaceBefore=4,
                         spaceAfter=8, textColor=colors.HexColor(DARK))
     h2 = ParagraphStyle("h2", parent=body, fontName=heading, fontSize=11.5, leading=15, spaceBefore=10,
-                        spaceAfter=5, textColor=colors.HexColor(HIGHLIGHT))
+                        spaceAfter=5, textColor=colors.HexColor("#0E3B43"))
     P = lambda s, st=body: Paragraph(s, st)
     E = lambda s: escape(str(s if s is not None else ""))
 
@@ -484,7 +493,7 @@ def render_pdf(model: dict, out_path: Path, logo: str | None) -> None:
     story.append(Spacer(1, 18 * mm))
     cover_title = ParagraphStyle("ct", parent=h1, fontSize=24, leading=30, textColor=colors.white)
     cover_sub = ParagraphStyle("cs", parent=body, fontName=heading, fontSize=12, leading=16,
-                               textColor=colors.HexColor(MAGENTA))
+                               textColor=colors.HexColor(ACCENT))
     cover_txt = ParagraphStyle("cx", parent=body, fontSize=10, leading=15, textColor=colors.HexColor("#C9D3E3"))
     if logo and os.path.exists(logo):
         try:
@@ -623,7 +632,7 @@ def render_pdf(model: dict, out_path: Path, logo: str | None) -> None:
         for i, f in enumerate(findings[:limit], start=1):
             frows.append([P(f'<b>{E(L("sev_" + f["severity"]))}</b>', ParagraphStyle(
                 f"s{i}", parent=cell, textColor=colors.white)), P(E(f["name"]), cell),
-                P(E(f["target"]), cellmono), P(E(f["source"]), cell)])
+                P(E(f["target"]), cellmono), P(E(L("src_" + f["source"])), cell)])
             style_extra.append(("BACKGROUND", (0, i), (0, i), colors.HexColor(SEV_COLORS.get(f["severity"], MUTED))))
         ft = std_table(frows, [23 * mm, 60 * mm, content_w - 99 * mm, 16 * mm])
         ft.setStyle(TableStyle(style_extra))

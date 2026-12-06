@@ -161,6 +161,44 @@ class DehashedCacheTest(unittest.TestCase):
         self.assertTrue(again.cached)
         self.assertEqual(again.basis, "domain_filtered")
 
+    def test_empty_email_200_falls_back_when_mentions_has_domain_emails(self):
+        transport = raiox_helpers.MapTransport([
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "email:.*@", "status": 400,
+             "body": {"error": "Issue with query format"}},
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "email:@", "status": 200,
+             "body": {"balance": 38, "total": 0, "entries": []}},
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "domain:", "status": 200,
+             "body": {
+                 "balance": 37,
+                 "total": 17999,
+                 "entries": [
+                     {"id": "1", "email": ["ceo@example.com"], "password": ["segredo123"], "database_name": "Adobe"},
+                     {"id": "2", "email": ["other@gmail.com"], "password": ["MENCAO-NAO-GRAVAR"], "database_name": "combo"},
+                 ],
+             }},
+        ])
+        cache = DomainCache(self.tmp / "empty200", "example.com", ttl_hours=24, clock=lambda: self.clock["now"])
+        result = self._client(transport=transport, cache=cache).search_domain("example.com")
+        self.assertEqual(result.basis, "domain_filtered")
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(result.unique_emails, 1)
+        self.assertEqual(result.total, 1)
+        self.assertEqual(result.mentions_total, 17999)
+        self.assertIn("retornou 0 registros", result.detail)
+
+    def test_empty_email_200_stays_empty_when_mentions_also_has_no_domain_emails(self):
+        transport = raiox_helpers.MapTransport([
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "email:", "status": 200,
+             "body": {"balance": 38, "total": 0, "entries": []}},
+            {"method": "POST", "match": "api.dehashed.com", "body_has": "domain:", "status": 200,
+             "body": raiox_helpers.dehashed_mentions_payload()},
+        ])
+        cache = DomainCache(self.tmp / "emptyboth", "example.com", ttl_hours=24, clock=lambda: self.clock["now"])
+        result = self._client(transport=transport, cache=cache).search_domain("example.com")
+        self.assertEqual(result.basis, "email")
+        self.assertEqual(result.status, "empty")
+        self.assertEqual(result.unique_emails, 0)
+
     def test_mask_short_passwords(self):
         self.assertEqual(mask_password(""), "")
         self.assertEqual(mask_password("ab"), "**")

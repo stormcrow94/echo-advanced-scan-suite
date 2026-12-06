@@ -39,19 +39,21 @@ RUN SKIP_TEMPLATES=1 OPT_DIR=/opt/echo /app/scripts/install.sh \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /root/.cache
 
 # Usuário sem privilégios (a imagem ubuntu:24.04 já traz o usuário "ubuntu" com UID 1000)
-RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u 1000 recon
+RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u 1000 recon \
+    && mkdir -p /app/output && chown -R recon:recon /app \
+    && chown -R recon:recon /opt/echo/venv/lib/python*/site-packages/waymore 2>/dev/null || true
+
+# Templates do Nuclei no HOME do usuário `recon` (usa tarball se `api.github.com` limitar requisições)
+RUN su -s /bin/bash recon -c 'for i in 1 2 3; do nuclei -ut -silent && [ -d /home/recon/nuclei-templates/http ] && break; rm -rf /home/recon/nuclei-templates; sleep 3; done; if [ ! -d /home/recon/nuclei-templates/http ]; then mkdir -p /home/recon/nuclei-templates && curl -fsSL https://github.com/projectdiscovery/nuclei-templates/archive/refs/heads/main.tar.gz | tar -xz --strip-components=1 -C /home/recon/nuclei-templates; fi; [ -d /home/recon/nuclei-templates/http ]'
 
 COPY --from=openssl-build /opt/openssl /opt/openssl
 COPY --from=api-build /out/api-server /app/api-server
-COPY entrypoint.sh recon.sh /app/
-COPY report/ /app/report/
-COPY assets/ /app/assets/
-RUN chmod +x /app/entrypoint.sh /app/recon.sh /app/report/echo_report.py \
-    && mkdir -p /app/output && chown -R recon:recon /app
+COPY --chown=recon:recon entrypoint.sh recon.sh /app/
+COPY --chown=recon:recon report/ /app/report/
+COPY --chown=recon:recon assets/ /app/assets/
+RUN chmod +x /app/entrypoint.sh /app/recon.sh /app/report/echo_report.py
 
 USER recon
-# Templates do Nuclei no HOME do usuário que executa os scans
-RUN nuclei -ut -silent >/dev/null 2>&1 || true
 
 EXPOSE 8080
 VOLUME ["/app/output"]

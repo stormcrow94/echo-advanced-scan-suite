@@ -5,6 +5,7 @@ import ipaddress
 import json
 import shutil
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import quote
 
@@ -106,9 +107,9 @@ def collect_surface(domain, transport, resolver, cache, max_names=30):
                     if in_scope(host, domain):
                         crt_names.add(host)
         elif resp.status != 200:
-            detail = f"crt.sh respondeu {resp.status}. O apex segue no DNS."
+            detail = f"Fonte de certificados respondeu {resp.status}. O domínio principal segue no DNS."
     except Exception:
-        detail = "crt.sh indisponível. O apex segue no DNS."
+        detail = "Fonte de certificados indisponível. O domínio principal segue no DNS."
     names = [domain] + sorted(name for name in crt_names if name != domain)
     names = names[:max_names]
     subs = []
@@ -160,60 +161,57 @@ def surface_from_scan(scan_dir):
     surface = {
         "subdomains": listed,
         "ips": [{"ip": ip, "hosts": hosts} for ip, hosts in sorted(ip_hosts.items())],
-        "detail": "Superfície lida dos artefatos do scan, sem nova consulta ao crt.sh.",
+        "detail": "Superfície lida dos artefatos do scan, sem nova consulta externa.",
     }
     return "ok", {"attack_surface": surface}
 
 
+def _map_ordered(fn, items, max_workers: int = 6):
+    seq = list(items)
+    if len(seq) <= 1 or max_workers <= 1:
+        return [fn(item) for item in seq]
+    with ThreadPoolExecutor(max_workers=min(max_workers, len(seq))) as pool:
+        return list(pool.map(fn, seq))
+
+
 def collect_internetdb(ips, transport, cache, limit=15):
-    rows = []
     usable = [ip for ip in ips if not skip_ip(ip)][:limit]
     if not usable:
         return "empty", {"internetdb": [], "internetdb_detail": "Nenhum IP público para consultar."}
-    any_ok = False
-    any_failed = False
-    for ip in usable:
-        hit = cache.get(f"internetdb-{ip.replace(':', '_')}")
+
+    def fetch_ip(ip: str) -> dict:
+        key = f"internetdb-{ip.replace(':', '_')}"
+        hit = cache.get(key)
         if hit:
-            rows.append(hit)
-            any_ok = hit.get("status") == "ok" or any_ok
-            any_failed = hit.get("status") == "failed" or any_failed
-            continue
+            return hit
         try:
             resp = transport.request(
                 "GET", f"https://internetdb.shodan.io/{ip}", {"Accept": "application/json"}, None, 10
             )
         except Exception:
-            any_failed = True
-            rows.append({
+            return {
                 "ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": [],
-                "http_status": None, "detail": "Falha de rede ao consultar o InternetDB.",
-            })
-            continue
+                "http_status": None, "detail": "Falha de rede ao consultar inteligência passiva.",
+            }
         if resp.status == 404:
             row = {
                 "ip": ip, "status": "empty", "ports": [], "vulns": [], "hostnames": [], "tags": [],
-                "http_status": 404, "detail": "HTTP 404: InternetDB sem dados para este IP.",
+                "http_status": 404, "detail": "HTTP 404: base passiva sem dados para este IP.",
             }
-            cache.put(f"internetdb-{ip.replace(':', '_')}", row)
-            rows.append(row)
-            continue
+            cache.put(key, row)
+            return row
         if resp.status != 200:
-            any_failed = True
-            rows.append({
+            return {
                 "ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": [],
                 "http_status": resp.status, "detail": _http_detail(resp.status, resp.body),
-            })
-            continue
+            }
         try:
             data = json.loads(resp.body.decode("utf-8", "replace"))
         except json.JSONDecodeError:
-            any_failed = True
-            rows.append({
+            return {
                 "ip": ip, "status": "failed", "ports": [], "vulns": [], "hostnames": [], "tags": [],
                 "http_status": resp.status, "detail": "HTTP 200: resposta não é JSON.",
-            })
-            continue
+            }
         ports = []
         for port in data.get("ports") or []:
             try:
@@ -230,11 +228,14 @@ def collect_internetdb(ips, transport, cache, limit=15):
             "http_status": 200,
             "detail": "",
         }
-        cache.put(f"internetdb-{ip.replace(':', '_')}", row)
-        rows.append(row)
-        any_ok = True
+        cache.put(key, row)
+        return row
+
+    rows = _map_ordered(fetch_ip, usable, max_workers=6)
+    any_ok = any(row.get("status") == "ok" for row in rows)
+    any_failed = any(row.get("status") == "failed" for row in rows)
     if any_ok or any(row["status"] == "empty" for row in rows):
-        status = "ok" if any(row["status"] == "ok" for row in rows) else "empty"
+        status = "ok" if any_ok else "empty"
     else:
         status = "failed" if any_failed else "empty"
     failed = [row.get("detail") or "" for row in rows if row.get("status") == "failed" and row.get("detail")]
@@ -299,10 +300,8 @@ def collect_reputation(domain, ips, resolver, transport, keys):
     dmarc_state, dmarc_rows = _txt(resolver, f"_dmarc.{domain}")
     dmarc_present = any(row.lower().startswith("v=dmarc1") for row in dmarc_rows)
     ds = _records(resolver, domain, "DS")
-    dnsbl = []
-    for ip in ips[:5]:
-        for zone in DNSBL_ZONES:
-            dnsbl.append(_dnsbl(ip, zone, resolver))
+    dnsbl_pairs = [(ip, zone) for ip in ips[:5] for zone in DNSBL_ZONES]
+    dnsbl = _map_ordered(lambda pair: _dnsbl(pair[0], pair[1], resolver), dnsbl_pairs, max_workers=5)
     reputation = {
         "email_dns": {
             "spf": "present" if spf_present else "absent",
@@ -337,17 +336,17 @@ def _safe_browsing(transport, domain, key):
         ).encode()
         resp = transport.request("POST", url, {"Content-Type": "application/json"}, body, 15)
         if resp.status != 200:
-            return {"status": "failed", "detail": f"Safe Browsing respondeu {resp.status}."}
+            return {"status": "failed", "detail": f"Reputação web respondeu {resp.status}."}
         data = json.loads(resp.body.decode("utf-8", "replace") or "{}")
         matches = data.get("matches") or []
         detail = "Nenhuma ameaça listada." if not matches else f"{len(matches)} correspondência(s)."
         return {"status": "ok", "matches": len(matches), "detail": detail}
 
     return _optional(
-        "Safe Browsing",
+        "Reputação web",
         key,
         call,
-        "GOOGLE_SAFE_BROWSING_API_KEY ausente.",
+        "Chave de API opcional ausente.",
     )
 
 
@@ -362,12 +361,12 @@ def _urlhaus(transport, domain, key):
             15,
         )
         if resp.status != 200:
-            return {"status": "failed", "detail": f"URLhaus respondeu {resp.status}."}
+            return {"status": "failed", "detail": f"Feed de URLs respondeu {resp.status}."}
         data = json.loads(resp.body.decode("utf-8", "replace") or "{}")
         query_status = str(data.get("query_status") or "")
         return {"status": "ok", "query_status": query_status, "detail": query_status or "consulta concluída"}
 
-    return _optional("URLhaus", key, call, "URLHAUS_AUTH_KEY ausente.")
+    return _optional("Feed de URLs", key, call, "Chave de API opcional ausente.")
 
 
 def _virustotal(transport, domain, key):
@@ -380,13 +379,13 @@ def _virustotal(transport, domain, key):
             15,
         )
         if resp.status != 200:
-            return {"status": "failed", "detail": f"VirusTotal respondeu {resp.status}."}
+            return {"status": "failed", "detail": f"Análise multi-motor respondeu {resp.status}."}
         data = json.loads(resp.body.decode("utf-8", "replace") or "{}")
         stats = ((data.get("data") or {}).get("attributes") or {}).get("last_analysis_stats") or {}
         malicious = int(stats.get("malicious") or 0)
         return {"status": "ok", "malicious": malicious, "detail": f"{malicious} motor(es) marcaram o domínio."}
 
-    return _optional("VirusTotal", key, call, "VIRUSTOTAL_API_KEY ausente.")
+    return _optional("Análise multi-motor", key, call, "Chave de API opcional ausente.")
 
 
 def _abuseipdb(transport, ips, key):
@@ -421,10 +420,10 @@ def _abuseipdb(transport, ips, key):
         }
 
     skipped = _optional(
-        "AbuseIPDB",
+        "Reputação de IP",
         key,
         call,
-        "ABUSEIPDB_API_KEY ausente. DNSBL cobre a reputação; AbuseIPDB só reforça quando há chave.",
+        "Chave de API opcional ausente. DNSBL cobre a reputação principal.",
     )
     skipped.setdefault("role", "reinforcement")
     return skipped
@@ -458,7 +457,7 @@ def credential_view(result: DehashedResult, phase: str, domain: str, extra_email
 
 def _credential_summary(result: DehashedResult, domain: str, phase: str) -> str:
     if result.status == "skipped":
-        return "Módulo não consultou o DeHashed: falta DEHASHED_API_KEY."
+        return "Módulo de credenciais não consultado: chave de API ausente."
     if result.status == "failed":
         return result.detail
     unique = result.unique_emails or 0
@@ -657,9 +656,8 @@ def collect_mail(domain, resolver, transport, probes, cache):
     ips = []
     for kind in ("A", "AAAA"):
         ips.extend(ip for ip in (_records(resolver, domain, kind) or []) if not skip_ip(ip))
-    for ip in ips[:5]:
-        for zone in DNSBL_ZONES:
-            email["dnsbl"].append(_dnsbl(ip, zone, resolver))
+    dnsbl_pairs = [(ip, zone) for ip in ips[:5] for zone in DNSBL_ZONES]
+    email["dnsbl"] = _map_ordered(lambda pair: _dnsbl(pair[0], pair[1], resolver), dnsbl_pairs, max_workers=5)
     status = "failed" if email["spf"]["status"] == "failed" and email["dmarc"]["status"] == "failed" else "ok"
     if status == "ok":
         cache.put("mail", {"status": status, "email": email})
@@ -667,11 +665,13 @@ def collect_mail(domain, resolver, transport, probes, cache):
 
 
 def _dkim(domain, resolver):
-    found = []
-    for selector in DKIM_SELECTORS:
+    def check_selector(selector: str):
         state, rows = _txt(resolver, f"{selector}._domainkey.{domain}")
         if state == "ok" and any("v=dkim1" in row.lower() or "p=" in row.lower() for row in rows):
-            found.append({"selector": selector, "present": True})
+            return {"selector": selector, "present": True}
+        return None
+
+    found = [item for item in _map_ordered(check_selector, DKIM_SELECTORS, max_workers=5) if item]
     if not found:
         return {"status": "empty", "selectors": [], "detail": "Nenhum seletor comum publicou DKIM."}
     return {"status": "ok", "selectors": found, "detail": ""}
@@ -766,24 +766,23 @@ def _caa(domain, resolver):
 
 def _starttls(domain, resolver, probes):
     hosts = _records(resolver, domain, "MX") or []
-    rows = []
-    for host in hosts[:3]:
+
+    def probe_mx(host: str) -> dict:
         try:
             got = probes.starttls(host, 25) or {}
         except Exception:
             got = {"ok": False, "detail": "falha na sonda"}
-        rows.append(
-            {
-                "host": host,
-                "port": 25,
-                "ok": bool(got.get("ok")),
-                "cert_algorithm": got.get("cert_algorithm") or "",
-                "cert_bits": got.get("cert_bits"),
-                "not_after": got.get("not_after") or "",
-                "detail": got.get("detail") or "",
-            }
-        )
-    return rows
+        return {
+            "host": host,
+            "port": 25,
+            "ok": bool(got.get("ok")),
+            "cert_algorithm": got.get("cert_algorithm") or "",
+            "cert_bits": got.get("cert_bits"),
+            "not_after": got.get("not_after") or "",
+            "detail": got.get("detail") or "",
+        }
+
+    return _map_ordered(probe_mx, hosts[:3], max_workers=3)
 
 
 def _rdap(domain, transport, cache):
@@ -928,15 +927,20 @@ def collect_lookalikes(domain, resolver, cache, runner=None, limit=30):
             "status": "failed",
             "engine": "dnstwist",
             "domains": [],
-            "detail": "dnstwist excedeu o tempo. Nenhuma consulta HTTP foi feita.",
+            "detail": "Análise estendida de domínios parecidos excedeu o tempo. Nenhuma consulta HTTP foi feita.",
         }
         return "failed", {"lookalikes": payload}
     elif state == "failed":
-        payload = {"status": "failed", "engine": "dnstwist", "domains": [], "detail": "dnstwist não devolveu JSON."}
+        payload = {
+            "status": "failed",
+            "engine": "dnstwist",
+            "domains": [],
+            "detail": "Análise estendida de domínios parecidos não devolveu resposta válida.",
+        }
         return "failed", {"lookalikes": payload}
     else:
         engine = "builtin"
-        detail = "dnstwist ausente. Gerador interno, só com resolução DNS, sem HTTP."
+        detail = "Gerador interno, só com resolução DNS, sem HTTP."
         for host, fuzzer in _permutations(domain, limit):
             addresses = [ip for ip in (_records(resolver, host, "A") or []) if not skip_ip(ip)]
             if addresses:
@@ -946,6 +950,14 @@ def collect_lookalikes(domain, resolver, cache, runner=None, limit=30):
     if status in ("ok", "empty"):
         cache.put("lookalikes", {"status": status, "lookalikes": payload})
     return status, {"lookalikes": payload}
+
+
+def _valid_ip(value: str) -> bool:
+    try:
+        ipaddress.ip_address(value)
+    except ValueError:
+        return False
+    return True
 
 
 def _rows_to_domains(domain: str, rows) -> list[dict]:
@@ -960,7 +972,7 @@ def _rows_to_domains(domain: str, rows) -> list[dict]:
         dns_a = row.get("dns_a") or []
         if isinstance(dns_a, str):
             dns_a = [dns_a]
-        dns_a = [str(item) for item in dns_a if item]
+        dns_a = [str(item).strip() for item in dns_a if item and not str(item).startswith("!") and _valid_ip(str(item).strip())]
         if not dns_a:
             continue
         found.append({"domain": host, "dns_a": dns_a, "fuzzer": fuzzer})
@@ -985,7 +997,7 @@ def collect_ssllabs(domain, transport, cache, timeout_sec=120, sleep=None, now=N
         "key_alg": "",
         "key_size": None,
         "cached": False,
-        "detail": "SSL Labs não ficou pronto no tempo desta fase.",
+        "detail": "Diagnóstico TLS externo não ficou pronto no tempo desta fase.",
     }
     while clock() < deadline:
         params = "fromCache=on&all=done"
@@ -996,15 +1008,15 @@ def collect_ssllabs(domain, transport, cache, timeout_sec=120, sleep=None, now=N
         try:
             resp = transport.request("GET", url, {"Accept": "application/json"}, None, 20)
         except Exception:
-            result["detail"] = "SSL Labs indisponível."
+            result["detail"] = "Diagnóstico TLS externo indisponível."
             break
         if resp.status != 200:
-            result["detail"] = f"SSL Labs respondeu {resp.status}."
+            result["detail"] = f"Diagnóstico TLS externo respondeu {resp.status}."
             break
         try:
             data = json.loads(resp.body.decode("utf-8", "replace"))
         except json.JSONDecodeError:
-            result["detail"] = "SSL Labs não é JSON."
+            result["detail"] = "Resposta do diagnóstico TLS externo não é JSON."
             break
         state = data.get("status")
         if state == "READY":
@@ -1025,7 +1037,7 @@ def collect_ssllabs(domain, transport, cache, timeout_sec=120, sleep=None, now=N
             cache.put("ssllabs", result)
             return result["status"], result
         if state == "ERROR":
-            result["detail"] = "SSL Labs retornou ERROR."
+            result["detail"] = "Diagnóstico TLS externo retornou erro."
             break
         remaining = deadline - clock()
         if remaining <= 0:
@@ -1043,7 +1055,7 @@ def cached_ssllabs(cache):
             "key_alg": "",
             "key_size": None,
             "cached": False,
-            "detail": "SSL Labs só é consultado na fase B. Não há cache deste domínio.",
+            "detail": "O diagnóstico TLS externo só é consultado na fase B. Não há cache deste domínio.",
         }
     hit = dict(hit)
     hit["cached"] = True
@@ -1051,13 +1063,11 @@ def cached_ssllabs(cache):
 
 
 def collect_pqc(targets, probes, catalog_pq, cache):
-    hosts = []
-    for target in targets:
+    def probe_target(target: dict) -> dict:
         key = f"pqc-{target['kind']}-{target['host']}-{target['port']}"
         hit = cache.get(key)
-        if hit:
-            hosts.append(hit)
-            continue
+        if hit and not (target["kind"] == "tls" and hit.get("probed") and not hit.get("cert_algorithm")):
+            return hit
         row = blank_host(target["host"], target["port"], target["kind"])
         try:
             if target["kind"] == "tls":
@@ -1084,7 +1094,9 @@ def collect_pqc(targets, probes, catalog_pq, cache):
             row["cert_note"] = CERT_NOTE
         if row.get("probed"):
             cache.put(key, row)
-        hosts.append(row)
+        return row
+
+    hosts = _map_ordered(probe_target, targets, max_workers=6)
     probed = [host for host in hosts if host.get("probed")]
     if hosts and all(host.get("skipped") for host in hosts) and not probed:
         status = "skipped"
@@ -1117,6 +1129,8 @@ def pqc_targets_from_scan(scan_dir, domain: str, limit: int) -> list[dict]:
     targets = [{"host": domain, "port": 443, "kind": "tls"}]
     seen = {(domain, 443, "tls")}
     for url in read_lines(scan_dir / "hosts" / "alive.txt"):
+        if not url.lower().startswith("https://"):
+            continue
         host = url.split("://", 1)[-1].split("/", 1)[0]
         if host.startswith("["):
             continue

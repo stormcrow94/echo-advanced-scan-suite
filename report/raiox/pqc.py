@@ -42,6 +42,8 @@ def supports_hybrid(version: tuple[int, int, int]) -> bool:
 def parse_openssl_text(text: str) -> dict:
     group_match = _GROUP.search(text or "")
     group = group_match.group(1).rstrip(",") if group_match else ""
+    if group.lower() in {"<null>", "(none)", "none"}:
+        group = ""
     alg_match = _ALG.search(text or "")
     algorithm = alg_match.group(1) if alg_match else ""
     bits_match = _BITS.search(text or "")

@@ -87,6 +87,15 @@ func TestAuthAndValidation(t *testing.T) {
 		t.Fatalf("expected 202, got %d: %s", rr.Code, rr.Body.String())
 	}
 
+	s2, _ := newTestServer(t, "s3cret")
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"presales.example","profile":"presales"}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr = httptest.NewRecorder()
+	s2.routes().ServeHTTP(rr, req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("expected 202 for presales, got %d: %s", rr.Code, rr.Body.String())
+	}
+
 	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"fast"}`))
 	req.Header.Set("Authorization", "Bearer s3cret")
 	rr = httptest.NewRecorder()

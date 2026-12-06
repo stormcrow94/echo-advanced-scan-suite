@@ -31,6 +31,18 @@ printf '%s\n' "$out_std" | grep -q 'orçamento: 60 min' || fail "orçamento do s
 out_deep="$(./recon.sh -d example.com -p deep --dry-run --no-banner)"
 printf '%s\n' "$out_deep" | grep -q 'Raio-X:     full' || fail "deep deveria gerar a fase C"
 
+out_pre="$(./recon.sh -d example.com -p presales --dry-run --no-banner)"
+printf '%s\n' "$out_pre" | grep -q 'Perfil:     presales' || fail "perfil presales não apareceu"
+printf '%s\n' "$out_pre" | grep -q 'Raio-X:     initial' || fail "presales deveria gerar a fase B"
+printf '%s\n' "$out_pre" | grep -q 'orçamento: 10 min' || fail "orçamento padrão do presales mudou"
+printf '%s\n' "$out_pre" | grep -q 'portas: 21,22,25,80,443' || fail "portas críticas ausentes no presales"
+mods_pre="$(modules_of "$out_pre")"
+for bad in urls crawl js nikto zap; do
+    if [[ " $mods_pre " == *" $bad "* ]]; then
+        fail "perfil presales disparou ${bad} (${mods_pre})"
+    fi
+done
+
 out_min="$(./recon.sh -d example.com -p quick --max-minutes 2 --dry-run --no-banner)"
 printf '%s\n' "$out_min" | grep -q 'orçamento: 2 min' || fail "--max-minutes não sobrescreveu o padrão do quick"
 

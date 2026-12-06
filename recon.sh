@@ -68,12 +68,13 @@ Uso: $(basename "$0") -d <DOMÍNIO> [opções]
 Alvo e execução:
   -d, --domain DOMÍNIO       Domínio alvo (obrigatório para scan)
   -o, --output DIR           Diretório raiz de saída (padrão: \$ECHO_OUTPUT_DIR ou ./output)
-  -p, --profile PERFIL       quick | passive | standard | deep   (padrão: standard)
+  -p, --profile PERFIL       quick | passive | presales | standard | deep   (padrão: standard)
   -m, --modules LISTA        Lista de módulos (substitui o perfil). Ex: subdomains,dns,web
       --skip LISTA           Módulos a pular. Ex: --skip ports,nuclei
       --rate N               Limite global de requisições/s ao alvo (padrão: 50)
       --top-ports N          Portas do naabu: 100 ou 1000 (padrão: perfil)
-      --max-minutes N        Orçamento de tempo total; módulos restantes são pulados (padrão: 60, 5 no quick)
+      --ports LISTA          Lista explícita de portas para o naabu (ex: 80,443,8080)
+      --max-minutes N        Orçamento de tempo total; módulos restantes são pulados (padrão: 60, 5 no quick, 10 no presales)
       --zap                  Habilita ZAP baseline (somente perfil deep, requer zap-baseline.py)
       --dry-run              Mostra o plano de execução sem enviar tráfego
       --check-deps           Verifica as ferramentas instaladas e sai
@@ -102,6 +103,8 @@ Perfis:
             DeHashed (contagem) e reputação. Sem crawling, portas, nuclei, nikto ou ZAP.
             Meta de poucos minutos (padrão --max-minutes 5). Grava a fase A.
   passive   subdomains, dns, urls (fontes de terceiros + DNS; não toca HTTP do alvo)
+  presales  subdomains, dns, ports (portas críticas), web, tls, nuclei (sem urls/crawl/js).
+            Foco em ~3-4 min para pré-venda (padrão --max-minutes 10). Grava a fase B.
   standard  + ports (top 100), web, tls, crawl, js, nuclei (templates não intrusivos).
             Padrão do produto. Grava a fase B (relatório inicial).
   deep      + ports (top 1000), nuclei recommended (sem dos/fuzz/brute), nikto, zap*.
@@ -121,6 +124,8 @@ PROFILE_quick="raiox"
 # shellcheck disable=SC2034
 PROFILE_passive="subdomains dns urls"
 # shellcheck disable=SC2034
+PROFILE_presales="subdomains dns ports web tls nuclei"
+# shellcheck disable=SC2034
 PROFILE_standard="subdomains dns ports web tls urls crawl js nuclei"
 # shellcheck disable=SC2034
 PROFILE_deep="subdomains dns ports web tls urls crawl js nuclei nikto zap"
@@ -133,6 +138,10 @@ MODULES_OVERRIDE=""
 SKIP_MODULES=""
 RATE="${ECHO_RATE:-50}"
 TOP_PORTS="${ECHO_TOP_PORTS:-}"
+PORTS_LIST="${ECHO_PORTS:-}"
+CRITICAL_PORTS="${ECHO_CRITICAL_PORTS:-21,22,25,80,443,445,3306,3389,5432,8080,8443}"
+TOP_PORTS_EXPLICIT=false
+[[ -n "$TOP_PORTS" ]] && TOP_PORTS_EXPLICIT=true
 if [[ -n "${MAX_SCAN_MINUTES+x}" ]]; then
     MAX_MINUTES_EXPLICIT=true
 else
@@ -146,7 +155,12 @@ ZAP_BASELINE_ENABLED="${ZAP_BASELINE_ENABLED:-false}"
 URLS_MAX="${URLS_MAX:-20000}"
 PORTS_ALLOPEN_PCT="${PORTS_ALLOPEN_PCT:-80}"
 JS_MAX="${JS_MAX:-150}"
-NUCLEI_TIMEOUT_MIN="${NUCLEI_TIMEOUT_MIN:-20}"
+if [[ -n "${NUCLEI_TIMEOUT_MIN+x}" ]]; then
+    NUCLEI_TIMEOUT_EXPLICIT=true
+else
+    NUCLEI_TIMEOUT_EXPLICIT=false
+    NUCLEI_TIMEOUT_MIN=20
+fi
 REPORT_LANG="${REPORT_LANG:-pt-BR}"
 REPORT_FORMAT="${REPORT_FORMAT:-both}"
 REPORT_DIR=""
@@ -170,7 +184,8 @@ while [[ $# -gt 0 ]]; do
         -m|--modules)     need_arg "$1" "${2:-}"; MODULES_OVERRIDE="$2"; shift 2 ;;
         --skip)           need_arg "$1" "${2:-}"; SKIP_MODULES="$2"; shift 2 ;;
         --rate)           need_arg "$1" "${2:-}"; RATE="$2"; shift 2 ;;
-        --top-ports)      need_arg "$1" "${2:-}"; TOP_PORTS="$2"; shift 2 ;;
+        --top-ports)      need_arg "$1" "${2:-}"; TOP_PORTS="$2"; TOP_PORTS_EXPLICIT=true; shift 2 ;;
+        --ports)          need_arg "$1" "${2:-}"; PORTS_LIST="$2"; shift 2 ;;
         --max-minutes)    need_arg "$1" "${2:-}"; MAX_SCAN_MINUTES="$2"; MAX_MINUTES_EXPLICIT=true; shift 2 ;;
         --raio-x|--report) need_arg "$1" "${2:-}"; RAIOX_PHASE="$2"; shift 2 ;;
         --zap)            ZAP_BASELINE_ENABLED=true; shift ;;
@@ -233,7 +248,7 @@ check_deps() {
         fi
     done
     if command -v zap-baseline.py >/dev/null 2>&1; then ok "zap-baseline.py (opcional)"; else info "zap-baseline.py (opcional) não encontrado"; fi
-    if [[ -d "${HOME}/nuclei-templates" ]]; then ok "nuclei-templates em ${HOME}/nuclei-templates"; else warn "nuclei-templates ausentes (nuclei -ut)"; fi
+    if [[ -d "${HOME}/nuclei-templates/http" ]]; then ok "nuclei-templates em ${HOME}/nuclei-templates"; else warn "nuclei-templates ausentes (nuclei -ut)"; fi
     return "$missing"
 }
 
@@ -255,19 +270,29 @@ DOMAIN_RE='^([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$'
 [[ ${#DOMAIN} -le 253 && "$DOMAIN" =~ $DOMAIN_RE ]] || die "Domínio inválido: '$DOMAIN'"
 [[ "$RATE" =~ ^[0-9]+$ && "$RATE" -ge 1 ]] || die "--rate deve ser inteiro >= 1"
 [[ "$MAX_SCAN_MINUTES" =~ ^[0-9]+$ ]] || die "--max-minutes deve ser inteiro"
-case "$PROFILE" in quick|passive|standard|deep) ;; *) die "Perfil inválido: $PROFILE (quick|passive|standard|deep)";; esac
+case "$PROFILE" in quick|passive|presales|standard|deep) ;; *) die "Perfil inválido: $PROFILE (quick|passive|presales|standard|deep)";; esac
 case "$REPORT_LANG" in en|pt-BR|both) ;; pt|pt-br|ptbr) REPORT_LANG="pt-BR" ;; *) die "--report-lang inválido: $REPORT_LANG (en|pt-BR|both)";; esac
 case "$REPORT_FORMAT" in pdf|json|both|none) ;; *) die "--format inválido: $REPORT_FORMAT (pdf|json|both|none)";; esac
 if [[ -z "$TOP_PORTS" ]]; then [[ "$PROFILE" == "deep" ]] && TOP_PORTS=1000 || TOP_PORTS=100; fi
 case "$TOP_PORTS" in 100|1000) ;; *) die "--top-ports deve ser 100 ou 1000";; esac
+if [[ -n "$PORTS_LIST" ]]; then
+    [[ "$PORTS_LIST" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "--ports inválido: $PORTS_LIST"
+elif [[ "$PROFILE" == "presales" && "$TOP_PORTS_EXPLICIT" == "false" ]]; then
+    PORTS_LIST="$CRITICAL_PORTS"
+fi
 if [[ "$PROFILE" == "quick" && "$MAX_MINUTES_EXPLICIT" == "false" ]]; then
     MAX_SCAN_MINUTES=5
+elif [[ "$PROFILE" == "presales" && "$MAX_MINUTES_EXPLICIT" == "false" ]]; then
+    MAX_SCAN_MINUTES=10
+fi
+if [[ "$PROFILE" == "presales" && "$NUCLEI_TIMEOUT_EXPLICIT" == "false" ]]; then
+    NUCLEI_TIMEOUT_MIN=5
 fi
 case "$RAIOX_PHASE" in
     auto)
         case "$PROFILE" in
             quick) RESOLVED_RAIOX=quick ;;
-            standard) RESOLVED_RAIOX=initial ;;
+            presales|standard) RESOLVED_RAIOX=initial ;;
             deep) RESOLVED_RAIOX=full ;;
             *) RESOLVED_RAIOX=off ;;
         esac
@@ -304,7 +329,8 @@ show_banner
 if [[ "$DRY_RUN" == "true" ]]; then
     section "Plano (dry-run)"
     echo "  Alvo:       $DOMAIN"
-    echo "  Perfil:     $PROFILE   | rate: ${RATE} req/s | top-ports: ${TOP_PORTS} | orçamento: ${MAX_SCAN_MINUTES} min"
+    ports_desc="top-ports: ${TOP_PORTS}"; [[ -n "$PORTS_LIST" ]] && ports_desc="portas: ${PORTS_LIST}"
+    echo "  Perfil:     $PROFILE   | rate: ${RATE} req/s | ${ports_desc} | orçamento: ${MAX_SCAN_MINUTES} min"
     printf '  Módulos:   '; for m in "${ALL_MODULES[@]}"; do enabled "$m" && printf ' %s' "$m"; done; echo
     echo "  Saída:      ${OUTPUT_ROOT}/recon-${DOMAIN}-<data>-<hora>/"
     echo "  Relatório:  formato=${REPORT_FORMAT} idioma=${REPORT_LANG}"
@@ -449,16 +475,32 @@ ALIVE="${OUT}/hosts/alive.txt"; URLS="${OUT}/urls.txt"; CRAWL="${OUT}/urls/crawl
 touch "$SUBS" "$RESOLVED" "$PORTS" "$ALIVE" "$URLS" "$CRAWL"
 in_scope() { grep -aiE "(^|\.)${DOMAIN//./\\.}\$" || true; }
 
-# 1) Subdomínios (fontes passivas)
+# 1) Subdomínios (fontes passivas em paralelo)
 if enabled subdomains; then
     mod_begin "Subdomínios (passivo)"
-    srcs=()
-    if tool_ok subfinder; then timeout 5m subfinder -d "$DOMAIN" -all -silent -duc > "$OUT/subdomains/subfinder.txt" 2>>"$OUT/subdomains/errors.log"; srcs+=("subfinder:$(count "$OUT/subdomains/subfinder.txt")"); fi
-    if tool_ok findomain; then timeout 5m findomain -t "$DOMAIN" -q > "$OUT/subdomains/findomain.txt" 2>>"$OUT/subdomains/errors.log"; srcs+=("findomain:$(count "$OUT/subdomains/findomain.txt")"); fi
-    # crt.sh (Certificate Transparency), com tolerância a instabilidade do serviço
-    if curl -fsS --retry 4 --retry-delay 10 --retry-all-errors -m 90 "https://crt.sh/?q=%25.${DOMAIN}&output=json" -o "$OUT/subdomains/crtsh.json" 2>>"$OUT/subdomains/errors.log"; then
-        jq -r '.[].name_value' "$OUT/subdomains/crtsh.json" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/^\*\.//' > "$OUT/subdomains/crtsh.txt"
+    sub_pids=()
+    if tool_ok subfinder; then
+        timeout 5m subfinder -d "$DOMAIN" -all -silent -duc > "$OUT/subdomains/subfinder.txt" 2>"$OUT/subdomains/subfinder.err" &
+        sub_pids+=($!)
     fi
+    if tool_ok findomain; then
+        timeout 5m findomain -t "$DOMAIN" -q > "$OUT/subdomains/findomain.txt" 2>"$OUT/subdomains/findomain.err" &
+        sub_pids+=($!)
+    fi
+    (
+        if curl -fsS --retry 4 --retry-delay 10 --retry-all-errors -m 90 "https://crt.sh/?q=%25.${DOMAIN}&output=json" -o "$OUT/subdomains/crtsh.json" 2>"$OUT/subdomains/crtsh.err"; then
+            jq -r '.[].name_value' "$OUT/subdomains/crtsh.json" 2>/dev/null | tr '[:upper:]' '[:lower:]' | sed 's/^\*\.//' > "$OUT/subdomains/crtsh.txt"
+        fi
+    ) &
+    sub_pids+=($!)
+    for pid in "${sub_pids[@]}"; do
+        wait "$pid" || true
+    done
+    cat "$OUT"/subdomains/*.err 2>/dev/null >> "$OUT/subdomains/errors.log" || true
+    rm -f "$OUT"/subdomains/*.err
+    srcs=()
+    if tool_ok subfinder; then srcs+=("subfinder:$(count "$OUT/subdomains/subfinder.txt")"); fi
+    if tool_ok findomain; then srcs+=("findomain:$(count "$OUT/subdomains/findomain.txt")"); fi
     srcs+=("crt.sh:$(count "$OUT/subdomains/crtsh.txt")")
     { echo "$DOMAIN"; cat "$OUT"/subdomains/*.txt 2>/dev/null; } | tr -d '\r' | tr '[:upper:]' '[:lower:]' | sed 's/^\*\.//; s/\.$//' \
         | in_scope | sort -u > "$SUBS"
@@ -499,7 +541,14 @@ fi
 if enabled ports && [[ "$FAKE_IP_NET" == "true" && "${ECHO_FORCE_PORTS:-false}" != "true" ]]; then
     skip_mod ports "rede com proxy fake-IP (198.18.0.0/15): resultados seriam falsos; use ECHO_FORCE_PORTS=true para forçar"
 elif should_run ports naabu; then
-    mod_begin "Portas (top ${TOP_PORTS})"
+    if [[ -n "$PORTS_LIST" ]]; then
+        IFS=',' read -r -a _plist <<< "$PORTS_LIST"
+        port_count=${#_plist[@]}
+        mod_begin "Portas (críticas: ${port_count})"
+    else
+        port_count=$TOP_PORTS
+        mod_begin "Portas (top ${TOP_PORTS})"
+    fi
     echo_apply_resolution "$OUT/hosts/dns.json" "$RESOLVED" "$PORT_TARGETS" "$IP_HOST_MAP"
     if [[ ! -s "$PORT_TARGETS" ]]; then
         mod_end ports empty "nenhum alvo resolvível para varredura de portas"
@@ -507,14 +556,17 @@ elif should_run ports naabu; then
         scan_type="c"; [[ $EUID -eq 0 ]] && scan_type="s"
         : > "$PORTS"
         naabu_resolvers=$(echo_naabu_resolver_csv)
-        timeout 15m naabu -l "$PORT_TARGETS" -top-ports "$TOP_PORTS" -rate "$RATE" -c 25 -scan-type "$scan_type" \
+        naabu_port_flag=(-top-ports "$TOP_PORTS")
+        [[ -n "$PORTS_LIST" ]] && naabu_port_flag=(-p "$PORTS_LIST")
+        timeout 15m naabu -l "$PORT_TARGETS" "${naabu_port_flag[@]}" -rate "$RATE" -c 25 -scan-type "$scan_type" \
             -exclude-cdn -silent -duc -skip-host-discovery -system-resolver -r "$naabu_resolvers" \
             -o "$PORTS" >/dev/null 2>"$OUT/hosts/naabu.err" || true
         [[ -f "$PORTS" ]] || : > "$PORTS"
         echo_rewrite_port_hosts "$PORTS" "$IP_HOST_MAP"
         # Hosts que "respondem" em quase todas as portas (firewall/WAF/tarpit) geram falsos positivos
         # e multiplicam o tráfego das etapas seguintes: mantemos só 80/443 deles e registramos à parte.
-        limit=$(( TOP_PORTS * PORTS_ALLOPEN_PCT / 100 ))
+        limit=$(( port_count * PORTS_ALLOPEN_PCT / 100 ))
+        (( limit < 3 )) && limit=3
         echo_filter_all_open "$PORTS" "$OUT/hosts/ports_all_open.txt" "$limit" "$OUT/hosts/ports_raw.txt"
         n=$(count "$PORTS"); na=$(count "$OUT/hosts/ports_all_open.txt")
         extra=""; [[ "$na" -gt 0 ]] && extra=", $na host(s) respondem em ≥${PORTS_ALLOPEN_PCT}% das portas (filtrados p/ 80,443)"
@@ -530,7 +582,7 @@ if should_run web httpx; then
     mod_begin "Servidores web (httpx)"
     # hosts resolvidos (httpx testa 80/443) + portas não padrão encontradas pelo naabu
     { cat "$RESOLVED"; awk -F: '$NF!=80 && $NF!=443' "$PORTS"; } | sort -u > "$OUT/hosts/web_targets.txt"
-    timeout 15m httpx -l "$OUT/hosts/web_targets.txt" -rl "$RATE" -t 25 -silent -duc -no-color \
+    timeout 15m httpx -l "$OUT/hosts/web_targets.txt" -rl "$RATE" -t "${HTTPX_THREADS:-10}" -timeout "${HTTPX_TIMEOUT:-15}" -retries "${HTTPX_RETRIES:-2}" -silent -duc -no-color \
         -nf -sc -title -td -server -ip -cdn -location -json -o "$OUT/hosts/httpx.json" >/dev/null 2>"$OUT/hosts/httpx.err"
     jq -r '.url' "$OUT/hosts/httpx.json" 2>/dev/null | sed -E 's#^(http://[^/]+):80(/|$)#\1\2#; s#^(https://[^/]+):443(/|$)#\1\2#' \
         | sort -u > "$ALIVE"
@@ -640,7 +692,7 @@ if should_run nuclei nuclei; then
     if [[ ! -s "$ALIVE" ]]; then
         mod_end nuclei empty "nenhum host web ativo"
     else
-        [[ -d "${HOME}/nuclei-templates" ]] || nuclei -ut -silent >/dev/null 2>&1 || true
+        [[ -d "${HOME}/nuclei-templates/http" ]] || nuclei -ut -silent >/dev/null 2>&1 || true
         NUCLEI_EXCLUDE_TAGS="${NUCLEI_EXCLUDE_TAGS:-dos,fuzz,fuzzing,intrusive,bruteforce,brute-force,default-login,credential-stuffing,token-spray,dast,headless}"
         if [[ "$PROFILE" == "deep" ]]; then
             nuclei_sel=(-profile recommended -severity "${NUCLEI_SEVERITY:-info,low,medium,high,critical}")

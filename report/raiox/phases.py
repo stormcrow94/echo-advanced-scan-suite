@@ -2,6 +2,8 @@
 from __future__ import annotations
 
 import json
+import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -75,15 +77,34 @@ def _base(phase: str, domain: str, profile: str) -> dict:
     }
 
 
-def _step(doc: dict, name: str, publisher: Publisher, fn) -> None:
+def _step(doc: dict, name: str, publisher: Publisher, fn, lock: threading.Lock | None = None) -> None:
     try:
         status, extra = fn()
     except Exception:
         status, extra = "failed", {}
-    doc["modules"][name] = status if status in MODULE_OK else "failed"
-    for key, value in (extra or {}).items():
-        doc[key] = value
-    publisher.publish(doc)
+    resolved_status = status if status in MODULE_OK else "failed"
+    if lock is not None:
+        with lock:
+            doc["modules"][name] = resolved_status
+            for key, value in (extra or {}).items():
+                doc[key] = value
+            publisher.publish(doc)
+    else:
+        doc["modules"][name] = resolved_status
+        for key, value in (extra or {}).items():
+            doc[key] = value
+        publisher.publish(doc)
+
+
+def _run_parallel(doc: dict, publisher: Publisher, lock: threading.Lock, tasks: list[tuple[str, object]]) -> None:
+    if len(tasks) <= 1:
+        for name, fn in tasks:
+            _step(doc, name, publisher, fn, lock)
+        return
+    with ThreadPoolExecutor(max_workers=len(tasks)) as pool:
+        futures = [pool.submit(_step, doc, name, publisher, fn, lock) for name, fn in tasks]
+        for fut in as_completed(futures):
+            fut.result()
 
 
 def _finish(doc: dict, publisher: Publisher) -> dict:
@@ -125,25 +146,28 @@ def _tokens(ctx: Ctx):
 
 def run_phase_a(ctx: Ctx) -> dict:
     doc = _base("a", ctx.domain, ctx.profile or "quick")
+    lock = threading.Lock()
     ctx.publisher.publish(doc)
     _step(doc, "surface", ctx.publisher, lambda: collect_surface(
         ctx.domain, ctx.transport, ctx.resolver, ctx.cache, _limit(ctx, "crt_max", 30)
-    ))
+    ), lock)
     ips = [item["ip"] for item in doc.get("attack_surface", {}).get("ips", [])]
-    _step(doc, "probe", ctx.publisher, lambda: collect_probe(ctx.domain, ctx.probes.http_get))
-    _step(doc, "internetdb", ctx.publisher, lambda: collect_internetdb(
-        ips, ctx.transport, ctx.cache, _limit(ctx, "internetdb_max", 15)
-    ))
-    _step(doc, "credentials", ctx.publisher, lambda: collect_credentials(
-        ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "a", ctx.clock, _emails(ctx), _tokens(ctx)
-    ))
-    _step(doc, "reputation", ctx.publisher, lambda: collect_reputation(
-        ctx.domain, ips, ctx.resolver, ctx.transport, ctx.keys
-    ))
-    _step(doc, "pqc", ctx.publisher, lambda: collect_pqc(
-        pqc_targets_for_apex(ctx.domain), ctx.probes, ctx.catalog["post_quantum"], ctx.cache
-    ))
-    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "a"))
+    _run_parallel(doc, ctx.publisher, lock, [
+        ("probe", lambda: collect_probe(ctx.domain, ctx.probes.http_get)),
+        ("internetdb", lambda: collect_internetdb(
+            ips, ctx.transport, ctx.cache, _limit(ctx, "internetdb_max", 15)
+        )),
+        ("credentials", lambda: collect_credentials(
+            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "a", ctx.clock, _emails(ctx), _tokens(ctx)
+        )),
+        ("reputation", lambda: collect_reputation(
+            ctx.domain, ips, ctx.resolver, ctx.transport, ctx.keys
+        )),
+        ("pqc", lambda: collect_pqc(
+            pqc_targets_for_apex(ctx.domain), ctx.probes, ctx.catalog["post_quantum"], ctx.cache
+        )),
+    ])
+    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "a"), lock)
     return _finish(doc, ctx.publisher)
 
 
@@ -186,14 +210,39 @@ def _project_finding(finding: dict, strict: bool) -> dict | None:
     }
 
 
+def _preview_fallback(finding: dict) -> dict | None:
+    projected = _project_finding(finding, strict=False)
+    if not projected:
+        return None
+    target = projected["target"] or projected["id"] or "alvo"
+    if not projected["description"]:
+        projected["description"] = f"Achado {projected['name'] or projected['id']} detectado em {target}."
+    if not projected["remediation"]:
+        projected["remediation"] = "Validar exposição e aplicar endurecimento recomendado."
+    if not projected["evidence"]:
+        projected["evidence"] = [target]
+    return projected
+
+
 def _preview(findings: list[dict]) -> dict:
     visible = []
-    for finding in findings:
+    used: set[int] = set()
+    for idx, finding in enumerate(findings):
         projected = _project_finding(finding, strict=True)
         if projected:
             visible.append(projected)
+            used.add(idx)
         if len(visible) == 3:
             break
+    if len(visible) < 3:
+        for idx, finding in enumerate(findings):
+            if idx in used:
+                continue
+            projected = _preview_fallback(finding)
+            if projected:
+                visible.append(projected)
+            if len(visible) == 3:
+                break
     hidden = max(0, len(findings) - len(visible))
     return {
         "visible": visible,
@@ -244,15 +293,33 @@ def _surface(ctx: Ctx):
 
 def _ssl_note() -> str:
     return (
-        "A API do SSL Labs só é consultada na fase B. "
+        "O diagnóstico SSL/TLS externo só é consultado na fase B. "
         "O algoritmo e o tamanho da chave são informativos: o risco pós-quântico está na troca de chaves."
     )
 
 
+def _merge_ssl_rsa(doc: dict, domain: str) -> None:
+    if "ssl_diagnosis" not in doc:
+        return
+    hosts = (doc.get("post_quantum") or {}).get("hosts") or []
+    rsa = rsa_from_hosts(hosts)
+    ssl = doc["ssl_diagnosis"].get("ssllabs") or {}
+    if not rsa and ssl.get("key_alg"):
+        rsa = [{
+            "host": domain,
+            "port": 443,
+            "algorithm": ssl.get("key_alg") or "",
+            "bits": ssl.get("key_size"),
+            "note": CERT_NOTE,
+        }]
+    doc["ssl_diagnosis"]["rsa"] = rsa
+
+
 def run_phase_b(ctx: Ctx) -> dict:
     doc = _base("b", ctx.domain, ctx.profile or "standard")
+    lock = threading.Lock()
     ctx.publisher.publish(doc)
-    _step(doc, "surface", ctx.publisher, lambda: _surface(ctx))
+    _step(doc, "surface", ctx.publisher, lambda: _surface(ctx), lock)
 
     def summary():
         model, summary_obj, table = _summary_parts(ctx.scan_dir)
@@ -265,7 +332,7 @@ def run_phase_b(ctx: Ctx) -> dict:
             "certificates": _certificates(model),
         }
 
-    _step(doc, "summary", ctx.publisher, summary)
+    _step(doc, "summary", ctx.publisher, summary, lock)
 
     def certificates():
         status, ssl = collect_ssllabs(
@@ -278,52 +345,41 @@ def run_phase_b(ctx: Ctx) -> dict:
         )
         return status, {"ssl_diagnosis": {"ssllabs": ssl, "rsa": [], "note": _ssl_note()}}
 
-    _step(doc, "certificates", ctx.publisher, certificates)
-    _step(doc, "credentials", ctx.publisher, lambda: collect_credentials(
-        ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "b", ctx.clock, _emails(ctx), _tokens(ctx)
-    ))
-    _step(doc, "email", ctx.publisher, lambda: collect_mail(
-        ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
-    ))
-    _step(doc, "headers", ctx.publisher, lambda: collect_headers(
-        [f"https://{ctx.domain}/", f"http://{ctx.domain}/"], ctx.probes.http_get, ctx.cache
-    ))
-    _step(doc, "lookalikes", ctx.publisher, lambda: collect_lookalikes(
-        ctx.domain, ctx.resolver, ctx.cache, runner=ctx.lookalike_runner
-    ))
-
     def pqc():
         targets = pqc_targets_from_scan(ctx.scan_dir, ctx.domain, _limit(ctx, "pqc_max_hosts", 5))
-        status, extra = collect_pqc(targets, ctx.probes, ctx.catalog["post_quantum"], ctx.cache)
-        hosts = extra.get("post_quantum", {}).get("hosts", [])
-        if "ssl_diagnosis" in doc:
-            rsa = rsa_from_hosts(hosts)
-            ssl = doc["ssl_diagnosis"].get("ssllabs") or {}
-            if not rsa and ssl.get("key_alg"):
-                rsa = [{
-                    "host": ctx.domain,
-                    "port": 443,
-                    "algorithm": ssl.get("key_alg") or "",
-                    "bits": ssl.get("key_size"),
-                    "note": CERT_NOTE,
-                }]
-            doc["ssl_diagnosis"]["rsa"] = rsa
-        return status, extra
+        return collect_pqc(targets, ctx.probes, ctx.catalog["post_quantum"], ctx.cache)
 
-    _step(doc, "pqc", ctx.publisher, pqc)
-    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "b"))
+    _run_parallel(doc, ctx.publisher, lock, [
+        ("certificates", certificates),
+        ("credentials", lambda: collect_credentials(
+            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "b", ctx.clock, _emails(ctx), _tokens(ctx)
+        )),
+        ("email", lambda: collect_mail(
+            ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
+        )),
+        ("headers", lambda: collect_headers(
+            [f"https://{ctx.domain}/", f"http://{ctx.domain}/"], ctx.probes.http_get, ctx.cache
+        )),
+        ("lookalikes", lambda: collect_lookalikes(
+            ctx.domain, ctx.resolver, ctx.cache, runner=ctx.lookalike_runner
+        )),
+        ("pqc", pqc),
+    ])
+    _merge_ssl_rsa(doc, ctx.domain)
+    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "b"), lock)
     return _finish(doc, ctx.publisher)
 
 
 def run_phase_c(ctx: Ctx) -> dict:
     doc = _base("c", ctx.domain, ctx.profile or "deep")
+    lock = threading.Lock()
     doc["lucid"] = {
         "export": True,
         "integrated": False,
         "note": "Export documentado para importação no LUCID. O ECHO não envia dados ao LUCID.",
     }
     ctx.publisher.publish(doc)
-    _step(doc, "surface", ctx.publisher, lambda: _surface(ctx))
+    _step(doc, "surface", ctx.publisher, lambda: _surface(ctx), lock)
 
     def findings():
         model, summary_obj, table = _summary_parts(ctx.scan_dir)
@@ -337,22 +393,10 @@ def run_phase_c(ctx: Ctx) -> dict:
             "zap": zap,
         }
 
-    _step(doc, "findings", ctx.publisher, findings)
+    _step(doc, "findings", ctx.publisher, findings, lock)
     zap_status = "ok" if doc.get("zap") else "empty"
     doc["modules"]["zap"] = zap_status
     ctx.publisher.publish(doc)
-    _step(doc, "credentials", ctx.publisher, lambda: collect_credentials(
-        ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "c", ctx.clock, _emails(ctx), _tokens(ctx)
-    ))
-    _step(doc, "email", ctx.publisher, lambda: collect_mail(
-        ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
-    ))
-    _step(doc, "headers", ctx.publisher, lambda: collect_headers(
-        [f"https://{ctx.domain}/", f"http://{ctx.domain}/"], ctx.probes.http_get, ctx.cache
-    ))
-    _step(doc, "lookalikes", ctx.publisher, lambda: collect_lookalikes(
-        ctx.domain, ctx.resolver, ctx.cache, runner=ctx.lookalike_runner
-    ))
 
     def certificates_cached():
         status, ssl = cached_ssllabs(ctx.cache)
@@ -362,17 +406,28 @@ def run_phase_c(ctx: Ctx) -> dict:
             "ssl_diagnosis": {"ssllabs": ssl, "rsa": [], "note": _ssl_note()},
         }
 
-    _step(doc, "certificates", ctx.publisher, certificates_cached)
-
     def pqc():
         targets = pqc_targets_from_scan(ctx.scan_dir, ctx.domain, _limit(ctx, "pqc_max_hosts", 5))
-        status, extra = collect_pqc(targets, ctx.probes, ctx.catalog["post_quantum"], ctx.cache)
-        if "ssl_diagnosis" in doc:
-            doc["ssl_diagnosis"]["rsa"] = rsa_from_hosts(extra.get("post_quantum", {}).get("hosts", []))
-        return status, extra
+        return collect_pqc(targets, ctx.probes, ctx.catalog["post_quantum"], ctx.cache)
 
-    _step(doc, "pqc", ctx.publisher, pqc)
-    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "c"))
+    _run_parallel(doc, ctx.publisher, lock, [
+        ("credentials", lambda: collect_credentials(
+            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "c", ctx.clock, _emails(ctx), _tokens(ctx)
+        )),
+        ("email", lambda: collect_mail(
+            ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
+        )),
+        ("headers", lambda: collect_headers(
+            [f"https://{ctx.domain}/", f"http://{ctx.domain}/"], ctx.probes.http_get, ctx.cache
+        )),
+        ("lookalikes", lambda: collect_lookalikes(
+            ctx.domain, ctx.resolver, ctx.cache, runner=ctx.lookalike_runner
+        )),
+        ("certificates", certificates_cached),
+        ("pqc", pqc),
+    ])
+    _merge_ssl_rsa(doc, ctx.domain)
+    _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "c"), lock)
     return _finish(doc, ctx.publisher)
 
 

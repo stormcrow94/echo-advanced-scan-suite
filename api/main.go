@@ -82,7 +82,7 @@ func (s *server) uniqueScanID(domain, outDir string) (string, error) {
 
 type scanRequest struct {
 	Domain     string `json:"domain"`
-	Profile    string `json:"profile,omitempty"`     // quick | passive | standard | deep
+	Profile    string `json:"profile,omitempty"`     // quick | passive | presales | standard | deep
 	ReportLang string `json:"report_lang,omitempty"` // en | pt-BR | both
 	Format     string `json:"format,omitempty"`      // pdf | json | both | none
 	RaioX      string `json:"raio_x,omitempty"`      // auto | quick | initial | full | off
@@ -241,8 +241,8 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	args := []string{"-d", domain, "--no-banner"}
-	if v, ok := oneOf(req.Profile, "quick", "passive", "standard", "deep"); !ok {
-		writeErr(w, http.StatusBadRequest, "invalid profile (quick|passive|standard|deep)")
+	if v, ok := oneOf(req.Profile, "quick", "passive", "presales", "standard", "deep"); !ok {
+		writeErr(w, http.StatusBadRequest, "invalid profile (quick|passive|presales|standard|deep)")
 		return
 	} else if v != "" {
 		args = append(args, "--profile", v)
