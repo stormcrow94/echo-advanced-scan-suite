@@ -36,7 +36,7 @@ _PROTO_MAP = {
 _PROTO_ORDER = ("SSL 2.0", "SSL 3.0", "TLS 1.0", "TLS 1.1", "TLS 1.2", "TLS 1.3")
 _INSECURE_CIPHER_RE = re.compile(r"(?:^|[_-])(NULL|EXP|EXPORT|RC4|ADH|AECDH|MD5|DES(?!-CBC3)|ANON)(?:$|[_-])", re.I)
 _3DES_RE = re.compile(r"(?:3DES|DES-CBC3)", re.I)
-_CBC_RE = re.compile(r"(?:_CBC_|_CBC$|-CBC-|-CBC$|AES\d*-SHA$|CAMELLIA\d*-SHA$)", re.I)
+_CBC_RE = re.compile(r"(?:_CBC_|_CBC$|-CBC-|-CBC$|(?:AES|CAMELLIA)\d+-SHA(?:256|384)?$)", re.I)
 _STATIC_RSA_RE = re.compile(r"^(?:TLS_RSA_|RSA_|SSL_RSA_)", re.I)
 
 
