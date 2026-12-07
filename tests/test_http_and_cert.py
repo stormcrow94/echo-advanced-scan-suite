@@ -201,6 +201,24 @@ class HttpAndCertTest(unittest.TestCase):
         self.assertEqual(res["grade"], "C")
         self.assertEqual(res["protocols"], ["TLS 1.1", "TLS 1.2"])
 
+        # Formato real do tlsx 1.5.0: cipher_enum com dicts por versão/categoria
+        (tmp / "tls" / "tlsx.json").write_text(json.dumps({
+            "host": "example.com", "port": "443", "tls_version": "tls13",
+            "version_enum": ["tls13", "tls12"],
+            "cipher_enum": [
+                {"version": "tls13", "ciphers": {}},
+                {"version": "tls12", "ciphers": {
+                    "weak": ["ECDHE-ECDSA-AES128-SHA256"],
+                    "secure": ["ECDHE-ECDSA-AES128-GCM-SHA256"],
+                }},
+            ],
+        }) + "\n", encoding="utf-8")
+        st2, res2 = collect_tls_local("example.com", tmp, DomainCache(tmp / "cache2", "example.com", 24, raiox_helpers.clock),
+                                      runner=lambda _d: ("missing", None))
+        self.assertEqual(st2, "ok")
+        self.assertEqual(res2["grade"], "B")
+        self.assertEqual(res2["weak_ciphers"], ["ECDHE-ECDSA-AES128-SHA256"])
+
     def _tmpdir(self):
         import tempfile
         path = tempfile.mkdtemp()

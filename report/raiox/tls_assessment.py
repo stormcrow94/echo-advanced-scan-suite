@@ -62,8 +62,8 @@ def _read_jsonl(path: Path) -> list[dict]:
     return rows
 
 
-def tlsx_apex_runner(timeout_sec: float = 45):
-    """Executa tlsx com -ve -ce no apex:443 quando o tlsx.json não tiver enumeração."""
+def tlsx_apex_runner(timeout_sec: float = 120):
+    """Executa tlsx com -ve -ce (-ct weak,insecure) no apex:443 quando o tlsx.json não tiver enumeração."""
     def run(domain: str):
         if os.environ.get("ECHO_RAIOX_OFFLINE") == "1":
             return "skipped", None
@@ -72,7 +72,7 @@ def tlsx_apex_runner(timeout_sec: float = 45):
             return "missing", None
         cmd = [
             binary, "-u", f"{domain}:443", "-silent", "-duc", "-json",
-            "-tv", "-cipher", "-ve", "-ce", "-ex", "-ss", "-mm", "-un",
+            "-tv", "-cipher", "-ve", "-ce", "-ct", "weak,insecure", "-ex", "-ss", "-mm", "-un",
         ]
         try:
             proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout_sec, check=False)
@@ -113,25 +113,30 @@ def _extract_row_protocols(row: dict) -> list[str]:
     return [p for p in _PROTO_ORDER if p in found]
 
 
+def _add_cipher_name(ciphers: list[str], seen: set[str], value) -> None:
+    name = str(value or "").strip()
+    if name and name not in seen:
+        seen.add(name)
+        ciphers.append(name)
+
+
 def _extract_row_ciphers(row: dict) -> list[str]:
     ciphers: list[str] = []
     seen: set[str] = set()
-    for field in ("cipher-enum", "cipher_enum"):
+    for field in ("cipher-enum", "cipher_enum", "version_ciphers"):
         for item in row.get(field) or []:
-            c = str(item or "").strip()
-            if c and c not in seen:
-                seen.add(c)
-                ciphers.append(c)
-    for vc in row.get("version_ciphers") or []:
-        if isinstance(vc, dict):
-            for item in vc.get("ciphers") or []:
-                c = str(item or "").strip()
-                if c and c not in seen:
-                    seen.add(c)
-                    ciphers.append(c)
-    neg = str(row.get("cipher") or "").strip()
-    if neg and neg not in seen:
-        ciphers.append(neg)
+            if isinstance(item, str):
+                _add_cipher_name(ciphers, seen, item)
+            elif isinstance(item, dict):
+                nested = item.get("ciphers")
+                if isinstance(nested, list):
+                    for c in nested:
+                        _add_cipher_name(ciphers, seen, c)
+                elif isinstance(nested, dict):
+                    for cat in ("insecure", "weak", "secure"):
+                        for c in nested.get(cat) or []:
+                            _add_cipher_name(ciphers, seen, c)
+    _add_cipher_name(ciphers, seen, row.get("cipher"))
     return ciphers
 
 
