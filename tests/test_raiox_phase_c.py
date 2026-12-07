@@ -42,7 +42,17 @@ class PhaseCTest(unittest.TestCase):
         routes, includes = raiox_helpers.phase_b_routes()
         transport = raiox_helpers.MapTransport(routes)
         probes = raiox_helpers.FakeProbes()
-        calls = {"runner": 0}
+        def tls_runner(domain):
+            calls["tls"] += 1
+            return "ok", {
+                "host": domain,
+                "port": "443",
+                "tls_version": "tls13",
+                "version-enum": ["TLS1.2", "TLS1.3"],
+                "cipher-enum": ["TLS_AES_128_GCM_SHA256"],
+            }
+
+        calls = {"runner": 0, "tls": 0}
 
         def runner(domain):
             calls["runner"] += 1
@@ -64,6 +74,7 @@ class PhaseCTest(unittest.TestCase):
                 profile=profile,
                 clock=raiox_helpers.clock,
                 lookalike_runner=runner,
+                tls_runner=tls_runner,
             )
 
         run_phase_b(make_ctx("b", "standard"))
@@ -75,12 +86,14 @@ class PhaseCTest(unittest.TestCase):
 
         dehashed_after_b = len(search_posts())
         wells_after_b = len(well_gets())
-        ssllabs_after_b = len([call for call in transport.calls if "ssllabs" in call["url"]])
+        tls_after_b = calls["tls"]
         probes_after_b = (len(probes.tls_calls), len(probes.ssh_calls), len(probes.starttls_calls), len(probes.http_calls))
         doc = run_phase_c(make_ctx("c", "deep"))
         raiox_helpers.validate(doc, "raio-x-fase-c-1.0.schema.json")
         self.assertFalse(doc["lucid"]["integrated"])
         self.assertTrue(doc["lucid"]["export"])
+        self.assertTrue(doc["ssl_diagnosis"]["assessment"]["cached"])
+        self.assertEqual(doc["ssl_diagnosis"]["assessment"]["grade"], "A+")
         self.assertGreater(len(doc["findings"]), 3)
         self.assertEqual(len(doc["findings"]), doc["summary"]["findings_total"])
         self.assertTrue(any(item["source"] == "zap" for item in doc["zap"]))
@@ -98,13 +111,14 @@ class PhaseCTest(unittest.TestCase):
         raiox_helpers.assert_no_secrets(json.dumps(doc))
         dehashed_after_c = len(search_posts())
         wells_after_c = len(well_gets())
-        ssllabs_after_c = len([call for call in transport.calls if "ssllabs" in call["url"]])
+        tls_after_c = calls["tls"]
         self.assertEqual(dehashed_after_b, 2)
         self.assertEqual(dehashed_after_c, 2)
         self.assertEqual(wells_after_b, 1)
         self.assertEqual(wells_after_c, 1)
-        self.assertEqual(ssllabs_after_b, 1)
-        self.assertEqual(ssllabs_after_c, 1)
+        self.assertEqual(tls_after_b, 1)
+        self.assertEqual(tls_after_c, 1)
+        self.assertNotIn("ssllabs", " ".join(transport.urls()))
         self.assertEqual(calls["runner"], 1)
         self.assertEqual(
             (len(probes.tls_calls), len(probes.ssh_calls), len(probes.starttls_calls), len(probes.http_calls)),

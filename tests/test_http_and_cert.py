@@ -152,6 +152,55 @@ class HttpAndCertTest(unittest.TestCase):
         self.assertTrue(prev["visible"][0]["remediation"])
         self.assertEqual(prev["visible"][0]["evidence"], ["https://portal.example.com/Foobar-debug.aspx"])
 
+    def test_local_tlsx_grading_rules(self):
+        from raiox.tls_assessment import collect_tls_local, compute_tls_grade
+
+        g_aplus, _ = compute_tls_grade(
+            protocols=["TLS 1.2", "TLS 1.3"],
+            insecure_ciphers=[], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=False, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_aplus, "A+")
+
+        g_c, reasons_c = compute_tls_grade(
+            protocols=["TLS 1.0", "TLS 1.2", "TLS 1.3"],
+            insecure_ciphers=[], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=False, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_c, "C")
+        self.assertTrue(any("TLS 1.0" in r for r in reasons_c))
+
+        g_f, _ = compute_tls_grade(
+            protocols=["TLS 1.2"],
+            insecure_ciphers=["ECDHE-RSA-RC4-SHA"], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=False, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_f, "F")
+
+        g_t, _ = compute_tls_grade(
+            protocols=["TLS 1.2", "TLS 1.3"],
+            insecure_ciphers=[], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=True, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_t, "T")
+
+        tmp = Path(self._tmpdir())
+        (tmp / "tls").mkdir()
+        (tmp / "tls" / "tlsx.json").write_text(json.dumps({
+            "host": "example.com", "port": "443", "tls_version": "tls12",
+            "version-enum": ["TLS1.1", "TLS1.2"],
+            "cipher-enum": ["ECDHE-RSA-AES128-GCM-SHA256"],
+        }) + "\n", encoding="utf-8")
+        st, res = collect_tls_local("example.com", tmp, DomainCache(tmp / "cache", "example.com", 24, raiox_helpers.clock),
+                                    runner=lambda _d: ("missing", None))
+        self.assertEqual(st, "ok")
+        self.assertEqual(res["grade"], "C")
+        self.assertEqual(res["protocols"], ["TLS 1.1", "TLS 1.2"])
+
     def _tmpdir(self):
         import tempfile
         path = tempfile.mkdtemp()

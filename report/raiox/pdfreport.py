@@ -382,11 +382,14 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
             ),
         ]
     if phase in ("b", "c"):
-        ssl_diag = (doc.get("ssl_diagnosis") or {}).get("ssllabs") or {}
+        sd = doc.get("ssl_diagnosis") or {}
+        ssl_diag = sd.get("assessment") or sd.get("ssllabs") or {}
         if ssl_diag:
+            protos = ", ".join(ssl_diag.get("protocols") or [])
             ssl_extra = (
-                f"Diagnóstico SSL/TLS externo: status={_e(ssl_diag.get('status'))}"
+                f"Diagnóstico SSL/TLS: status={_e(ssl_diag.get('status'))}"
                 + (f" · nota {_e(ssl_diag.get('grade'))}" if ssl_diag.get("grade") else "")
+                + (f" · protocolos: {_e(protos)}" if protos else "")
                 + (f" · {_e(clean_report_text(ssl_diag.get('detail')))}" if ssl_diag.get("detail") else "")
             )
             story.append(P(ssl_extra, small))

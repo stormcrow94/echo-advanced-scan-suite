@@ -8,7 +8,6 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from raiox.collect import (
-    cached_ssllabs,
     collect_credentials,
     collect_headers,
     collect_internetdb,
@@ -17,7 +16,6 @@ from raiox.collect import (
     collect_pqc,
     collect_probe,
     collect_reputation,
-    collect_ssllabs,
     collect_surface,
     pqc_targets_for_apex,
     pqc_targets_from_scan,
@@ -26,6 +24,11 @@ from raiox.collect import (
 )
 from raiox.io import PRODUCT, SCHEMA_NAME, SCHEMA_VERSION, Publisher
 from raiox.pqc import CERT_NOTE
+from raiox.tls_assessment import (
+    cached_tls_local,
+    collect_tls_local,
+    refine_assessment_with_context,
+)
 
 MODULE_OK = {"ok", "empty", "skipped", "failed"}
 
@@ -45,6 +48,7 @@ class Ctx:
     clock: object = None
     limits: dict = field(default_factory=dict)
     lookalike_runner: object = None
+    tls_runner: object = None
 
 
 def load_catalog(path: Path | None = None) -> dict:
@@ -293,17 +297,18 @@ def _surface(ctx: Ctx):
 
 def _ssl_note() -> str:
     return (
-        "O diagnóstico SSL/TLS externo só é consultado na fase B. "
-        "O algoritmo e o tamanho da chave são informativos: o risco pós-quântico está na troca de chaves."
+        "O diagnóstico SSL/TLS consolida versões de protocolo, suítes de cifras, validade de certificados e "
+        "cabeçalhos de segurança. O algoritmo e o tamanho da chave são informativos: o risco pós-quântico está na troca de chaves."
     )
 
 
-def _merge_ssl_rsa(doc: dict, domain: str) -> None:
+def _merge_ssl_rsa(doc: dict, domain: str, cache=None) -> None:
     if "ssl_diagnosis" not in doc:
         return
+    refine_assessment_with_context(doc, domain, cache=cache)
     hosts = (doc.get("post_quantum") or {}).get("hosts") or []
     rsa = rsa_from_hosts(hosts)
-    ssl = doc["ssl_diagnosis"].get("ssllabs") or {}
+    ssl = doc["ssl_diagnosis"].get("assessment") or doc["ssl_diagnosis"].get("ssllabs") or {}
     if not rsa and ssl.get("key_alg"):
         rsa = [{
             "host": domain,
@@ -335,15 +340,13 @@ def run_phase_b(ctx: Ctx) -> dict:
     _step(doc, "summary", ctx.publisher, summary, lock)
 
     def certificates():
-        status, ssl = collect_ssllabs(
+        status, ssl = collect_tls_local(
             ctx.domain,
-            ctx.transport,
+            ctx.scan_dir,
             ctx.cache,
-            timeout_sec=_limit(ctx, "ssllabs_timeout", 120),
-            sleep=ctx.limits.get("sleep"),
-            now=ctx.limits.get("now"),
+            runner=ctx.tls_runner,
         )
-        return status, {"ssl_diagnosis": {"ssllabs": ssl, "rsa": [], "note": _ssl_note()}}
+        return status, {"ssl_diagnosis": {"assessment": ssl, "rsa": [], "note": _ssl_note()}}
 
     def pqc():
         targets = pqc_targets_from_scan(ctx.scan_dir, ctx.domain, _limit(ctx, "pqc_max_hosts", 5))
@@ -365,7 +368,7 @@ def run_phase_b(ctx: Ctx) -> dict:
         )),
         ("pqc", pqc),
     ])
-    _merge_ssl_rsa(doc, ctx.domain)
+    _merge_ssl_rsa(doc, ctx.domain, cache=ctx.cache)
     _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "b"), lock)
     return _finish(doc, ctx.publisher)
 
@@ -399,11 +402,13 @@ def run_phase_c(ctx: Ctx) -> dict:
     ctx.publisher.publish(doc)
 
     def certificates_cached():
-        status, ssl = cached_ssllabs(ctx.cache)
+        status, ssl = cached_tls_local(ctx.cache)
+        if status == "skipped":
+            status, ssl = collect_tls_local(ctx.domain, ctx.scan_dir, ctx.cache, runner=ctx.tls_runner)
         model = ctx.limits["_model"]
         return status, {
             "certificates": _certificates(model),
-            "ssl_diagnosis": {"ssllabs": ssl, "rsa": [], "note": _ssl_note()},
+            "ssl_diagnosis": {"assessment": ssl, "rsa": [], "note": _ssl_note()},
         }
 
     def pqc():
@@ -426,7 +431,7 @@ def run_phase_c(ctx: Ctx) -> dict:
         ("certificates", certificates_cached),
         ("pqc", pqc),
     ])
-    _merge_ssl_rsa(doc, ctx.domain)
+    _merge_ssl_rsa(doc, ctx.domain, cache=ctx.cache)
     _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "c"), lock)
     return _finish(doc, ctx.publisher)
 

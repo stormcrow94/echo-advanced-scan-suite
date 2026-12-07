@@ -36,6 +36,15 @@ class PhaseBTest(unittest.TestCase):
             runner_calls.append(domain)
             return "missing", None
 
+        def tls_runner(domain):
+            return "ok", {
+                "host": domain,
+                "port": "443",
+                "tls_version": "tls13",
+                "version-enum": ["TLS1.2", "TLS1.3"],
+                "cipher-enum": ["TLS_AES_128_GCM_SHA256", "ECDHE-RSA-AES128-GCM-SHA256"],
+            }
+
         ctx = Ctx(
             domain="example.com",
             scan_dir=scan,
@@ -49,6 +58,7 @@ class PhaseBTest(unittest.TestCase):
             profile="standard",
             clock=raiox_helpers.clock,
             lookalike_runner=runner,
+            tls_runner=tls_runner,
         )
         doc = run_phase_b(ctx)
         raiox_helpers.validate(doc, "raio-x-fase-b-1.0.schema.json")
@@ -71,7 +81,10 @@ class PhaseBTest(unittest.TestCase):
         self.assertEqual(doc["email"]["mta_sts"]["policy_mode"], "enforce")
         self.assertEqual(doc["email"]["rdap"]["expiration"], "2027-11-25T00:00:00Z")
         self.assertTrue(doc["email"]["starttls"][0]["ok"])
-        self.assertEqual(doc["ssl_diagnosis"]["ssllabs"]["grade"], "A")
+        self.assertEqual(doc["ssl_diagnosis"]["assessment"]["grade"], "A+")
+        self.assertEqual(doc["ssl_diagnosis"]["assessment"]["engine"], "local-tlsx")
+        self.assertIn("TLS 1.3", doc["ssl_diagnosis"]["assessment"]["protocols"])
+        self.assertNotIn("ssllabs", " ".join(transport.urls()))
         recent = doc["credentials"]["recent"]
         self.assertEqual([item["database_name"] for item in recent], ["ALIEN TXTBASE", "Adobe", "Mystery Dump"])
         self.assertEqual(recent[0]["breach_date"], "2024-05-01")

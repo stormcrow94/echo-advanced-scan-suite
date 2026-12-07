@@ -48,7 +48,7 @@ Reaproveita o scan do `standard` (a janela prática continua na casa de 20 a 30 
 
 - Superfície e a tabela-resumo que o PDF do ECHO já usa (`summary` e `summary_table`).
 - Aplicações e certificados.
-- Diagnóstico SSL/TLS pela API do SSL Labs, só aqui, com timeout `SSLLABS_TIMEOUT_SEC` (padrão 120). RSA e tamanho de chave são informativos.
+- Diagnóstico SSL/TLS local (`tlsx` com `-ve -ce`, achados SSL do Nuclei, HSTS e OpenSSL), calculando nota (`A+` a `F`/`T`) em `ssl_diagnosis.assessment` sem depender de API externa. RSA e tamanho de chave são informativos.
 - Três achados com evidência, descrição e correção, e o texto `+N achados ocultos`.
 - Total de e-mails únicos @domínio e os dois ou três vazamentos mais recentes da página, ordenados pela data do catálogo. Sem data, ficam no fim. Senha sempre mascarada. Coletânea marca `date_kind: publication` (data de divulgação, não a do vazamento original).
 - E-mail e DNS: SPF (incluindo a falha de mais de 10 lookups da RFC 7208), DKIM nos seletores comuns, DMARC (`p=none` e `rua`), MTA-STS, TLS-RPT, BIMI, DNSSEC (presença de DS, sem validar a cadeia inteira), CAA, STARTTLS e certificado nos MX, DNSBL e expiração do domínio via RDAP.
@@ -57,7 +57,7 @@ Reaproveita o scan do `standard` (a janela prática continua na casa de 20 a 30 
 
 ### Fase C — export do LUCID
 
-Todos os achados, credenciais com ciclo de vida, VIPs e triagem, e os alertas do ZAP. O campo `lucid.integrated` é `false`: o JSON é o contrato de importação, e o ECHO não chama o LUCID. Se a fase B já rodou dentro do TTL, o SSL Labs entra pelo cache; a fase C não dispara essa API.
+Todos os achados, credenciais com ciclo de vida, VIPs e triagem, e os alertas do ZAP. O campo `lucid.integrated` é `false`: o JSON é o contrato de importação, e o ECHO não chama o LUCID. Se a fase B já rodou dentro do TTL, `ssl_diagnosis.assessment` entra pelo cache.
 
 As fases B e C não repetem as buscas do DeHashed. O cache das buscas fica em `output/.cache/<domínio>/` (ou `ECHO_CACHE_DIR`), com TTL `ECHO_CACHE_TTL_HOURS` (padrão 24). O catálogo de datas é outro arquivo, em `output/.cache/catalog/`, com TTL `ECHO_BREACH_CATALOG_TTL_DAYS` (padrão 7).
 
