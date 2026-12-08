@@ -406,13 +406,18 @@ def refine_assessment_with_context(doc: dict, domain: str, cache=None) -> None:
             protos.add("TLS 1.3")
             assess["protocols"] = [p for p in _PROTO_ORDER if p in protos]
 
-    # HSTS a partir dos cabeçalhos HTTP coletados
+    # HSTS a partir dos cabeçalhos HTTP coletados (somente se a resposta veio do próprio domínio em HTTPS)
+    from urllib.parse import urlsplit
+
     headers = doc.get("http_headers") or []
     https_hdr = next((h for h in headers if str(h.get("url") or "").startswith("https://")), None)
     has_hsts = None
     if https_hdr and https_hdr.get("status_code") is not None:
-        present = https_hdr.get("present") or {}
-        has_hsts = "strict-transport-security" in {str(k).lower() for k in present}
+        effective_url = str(https_hdr.get("final_url") or https_hdr.get("url") or "")
+        effective_host = (urlsplit(effective_url).hostname or "").lower()
+        if effective_url.startswith("https://") and effective_host == domain.lower():
+            present = https_hdr.get("present") or {}
+            has_hsts = "strict-transport-security" in {str(k).lower() for k in present}
 
     cached_raw = cache.get("tls_assessment") if cache is not None else None
     ev = (cached_raw or {}).get("_eval") if isinstance(cached_raw, dict) else None

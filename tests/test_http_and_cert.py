@@ -248,6 +248,48 @@ class HttpAndCertTest(unittest.TestCase):
         self.assertNotIn("client_id=", sso_label)
         self.assertEqual(app_title_label(rows[5]), "Zabbix")
 
+    def test_hsts_redirect_to_another_host_does_not_grant_aplus(self):
+        from raiox.tls_assessment import collect_tls_local, refine_assessment_with_context
+
+        tmp = Path(self._tmpdir())
+        (tmp / "tls").mkdir()
+        (tmp / "tls" / "tlsx.json").write_text(json.dumps({
+            "host": "example.com", "port": "443", "tls_version": "tls13",
+            "version_enum": ["tls12", "tls13"],
+            "cipher_enum": [{"version": "tls13", "ciphers": {"secure": ["TLS_AES_128_GCM_SHA256"]}}],
+        }) + "\n", encoding="utf-8")
+
+        cache_offhost = DomainCache(tmp / "c1", "example.com", 24, raiox_helpers.clock)
+        st, assess = collect_tls_local("example.com", tmp, cache_offhost, runner=lambda _d: ("missing", None))
+        self.assertEqual(st, "ok")
+        doc_offhost = {
+            "ssl_diagnosis": {"assessment": dict(assess)},
+            "http_headers": [{
+                "url": "https://example.com/",
+                "final_url": "https://www.example.com/",
+                "status_code": 200,
+                "present": {"strict-transport-security": "max-age=31536000"},
+            }],
+            "post_quantum": {"hosts": []},
+        }
+        refine_assessment_with_context(doc_offhost, "example.com", cache=cache_offhost)
+        self.assertEqual(doc_offhost["ssl_diagnosis"]["assessment"]["grade"], "A")
+
+        cache_samehost = DomainCache(tmp / "c2", "example.com", 24, raiox_helpers.clock)
+        _, assess2 = collect_tls_local("example.com", tmp, cache_samehost, runner=lambda _d: ("missing", None))
+        doc_samehost = {
+            "ssl_diagnosis": {"assessment": dict(assess2)},
+            "http_headers": [{
+                "url": "https://example.com/",
+                "final_url": "https://example.com/pt-br/",
+                "status_code": 200,
+                "present": {"strict-transport-security": "max-age=31536000"},
+            }],
+            "post_quantum": {"hosts": []},
+        }
+        refine_assessment_with_context(doc_samehost, "example.com", cache=cache_samehost)
+        self.assertEqual(doc_samehost["ssl_diagnosis"]["assessment"]["grade"], "A+")
+
     def _tmpdir(self):
         import tempfile
         path = tempfile.mkdtemp()

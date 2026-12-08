@@ -107,6 +107,7 @@ class FakeProbes:
         self.http_calls.append(url)
         return {
             "status_code": 200,
+            "final_url": url,
             "headers": {"strict-transport-security": "max-age=31536000"},
             "error": "",
         }
