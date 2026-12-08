@@ -247,3 +247,39 @@ def triage_counts(cred: dict) -> dict[str, int]:
         if prio in counts:
             counts[prio] += 1
     return counts
+
+
+_GENERIC_REDIRECT_TITLES = {
+    "301 moved permanently",
+    "302 found",
+    "303 see other",
+    "307 temporary redirect",
+    "308 permanent redirect",
+    "moved permanently",
+    "found",
+}
+
+
+def app_title_label(app: dict) -> str:
+    """Resume título da aplicação ou destino de redirect sem tokens de query longos."""
+    title = str(app.get("title") or "").strip()
+    location = str(app.get("location") or "").strip()
+    code = app.get("status_code")
+    if code in (301, 302, 303, 307, 308) and location and (not title or title.lower() in _GENERIC_REDIRECT_TITLES):
+        from urllib.parse import urlsplit
+
+        parsed = urlsplit(location)
+        host = parsed.netloc
+        path = parsed.path or "/"
+        if host:
+            lower = location.lower()
+            is_sso = any(tok in lower for tok in ("login.microsoftonline", "cloudflareaccess", "/saml", "/oauth", "/sso", "/login"))
+            target = f"{host}{'' if path == '/' else path}"
+            if len(target) > 60:
+                target = target[:57] + "..."
+            return clean_report_text(f"→ SSO ({target})" if is_sso else f"→ {target}")
+        short = location.split("?", 1)[0]
+        if len(short) > 60:
+            short = short[:57] + "..."
+        return clean_report_text(f"→ {short}")
+    return clean_report_text(title) or "-"

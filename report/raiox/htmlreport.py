@@ -6,6 +6,7 @@ from html import escape
 from viva_theme import BLUE, FONT_BODY, FONT_HEADING, MAGENTA, NAVY, VIOLET
 
 from raiox.view import (
+    app_title_label,
     build_kpis,
     clean_report_text,
     email_posture_rows,
@@ -69,7 +70,7 @@ def _surface_section(doc: dict, phase: str) -> str:
             [
                 f'<code>{_e(a.get("url"))}</code>',
                 _e(a.get("status_code") or "-"),
-                _e(a.get("title") or "-"),
+                _e(app_title_label(a)),
                 _e(", ".join((a.get("technologies") or [])[:6]) or "-"),
             ]
             for a in apps[:15]

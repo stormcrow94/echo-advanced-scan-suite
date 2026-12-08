@@ -262,6 +262,7 @@ def _applications(model: dict) -> list[dict]:
             "url": item.get("url") or "",
             "status_code": item.get("status_code"),
             "title": item.get("title") or "",
+            "location": item.get("location") or "",
             "technologies": [str(tech) for tech in (item.get("technologies") or [])],
         })
     return rows

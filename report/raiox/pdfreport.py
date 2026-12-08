@@ -8,6 +8,7 @@ from xml.sax.saxutils import escape
 from viva_theme import BLUE, MAGENTA, NAVY, VIOLET, font_file
 
 from raiox.view import (
+    app_title_label,
     build_kpis,
     clean_report_text,
     email_posture_rows,
@@ -223,7 +224,7 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
                 [
                     P(_e(a.get("url")), cell_mono),
                     P(_e(a.get("status_code") or "-"), cell),
-                    P(_e(a.get("title") or "-"), cell),
+                    P(_e(app_title_label(a)), cell),
                     P(_e(", ".join((a.get("technologies") or [])[:5]) or "-"), cell),
                 ]
                 for a in apps[:12]

@@ -219,6 +219,35 @@ class HttpAndCertTest(unittest.TestCase):
         self.assertEqual(res2["grade"], "B")
         self.assertEqual(res2["weak_ciphers"], ["ECDHE-ECDSA-AES128-SHA256"])
 
+    def test_web_applications_sort_and_redirect_labels(self):
+        from echo_report import web_sort_key
+        from raiox.view import app_title_label
+
+        rows = [
+            {"url": "http://zabbix.example.com", "status_code": 301, "title": "301 Moved Permanently",
+             "location": "https://zabbix.example.com/"},
+            {"url": "https://old.example.com", "status_code": 404, "title": "", "location": ""},
+            {"url": "https://n8n.example.com", "status_code": 302, "title": "302 Found",
+             "location": "https://login.microsoftonline.com/tenant/oauth2/authorize?client_id=abc"},
+            {"url": "https://portal.example.com", "status_code": 403, "title": "403 Forbidden", "location": ""},
+            {"url": "http://dev.example.com", "status_code": 200, "title": "Dev", "location": ""},
+            {"url": "https://zabbix.example.com", "status_code": 200, "title": "Zabbix", "location": ""},
+        ]
+        ordered = [r["url"] for r in sorted(rows, key=web_sort_key)]
+        self.assertEqual(ordered, [
+            "https://zabbix.example.com",
+            "http://dev.example.com",
+            "https://portal.example.com",
+            "https://n8n.example.com",
+            "https://old.example.com",
+            "http://zabbix.example.com",
+        ])
+        self.assertEqual(app_title_label(rows[0]), "→ zabbix.example.com")
+        sso_label = app_title_label(rows[2])
+        self.assertTrue(sso_label.startswith("→ SSO (login.microsoftonline.com"))
+        self.assertNotIn("client_id=", sso_label)
+        self.assertEqual(app_title_label(rows[5]), "Zabbix")
+
     def _tmpdir(self):
         import tempfile
         path = tempfile.mkdtemp()
