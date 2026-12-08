@@ -2,6 +2,13 @@
 
 Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2026.12.1] - 2026-12-07
+
+### Alterado
+- **Avaliação TLS 100% local (`ssl_diagnosis.assessment`):** substituída a chamada externa à API v3 do Qualys SSL Labs (HTTP `441` sem registro e restrições comerciais) por avaliação local com `tlsx` (`-tv -cipher -ex -ss -mm -un` em toda a superfície + `-ve -ce -ct weak,insecure` no apex), achados SSL do Nuclei, OpenSSL 3.5 e verificação de HSTS somente quando `final_url` permanece em HTTPS no mesmo hostname avaliado (`report/raiox/tls_assessment.py`, `report/raiox/live.py`, `report/raiox/collect.py`).
+- **Ordenação de aplicações web e resumo de redirects:** `web_sort_key` em `report/echo_report.py` prioriza `2xx`, `401/403` e redirects `https://` antes de redirects `http://`; `applications[]` preserva `location` e `app_title_label` resume destinos de `301`/`302`/`307`/`308` (ex.: SSO/login) sem tokens longos de query.
+- **Documentação atualizada:** `README.md`, `README.pt-BR.md` e `docs/RAIO-X.md` atualizados com o comparativo explícito entre `quick` e `presales`, a diferença entre *Subdomínios* (histórico/passivo) e *Hosts resolvidos* (ativos no DNS) e o contrato `ssl_diagnosis.assessment`.
+
 ## [2026.12.0] - 2026-12-06
 
 ### Adicionado

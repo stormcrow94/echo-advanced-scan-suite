@@ -20,16 +20,33 @@ A fase A é regravada a cada módulo, em arquivo temporário no mesmo diretório
 
 Ao fim de qualquer fase, o `report/raiox_cli.py` também gera **HTML e PDF executivos completos** em `<scan>/report/raio-x.html` e `<scan>/report/raio-x.pdf` (espelhando os blocos do JSON com a identidade visual da VIVA: `#030d48`, `#5808fd`, `#0f5af1`, `#9601f8`, Montserrat e Open Sans). Os relatórios voltados ao cliente final (`raio-x.html`, `raio-x.pdf` e os textos legíveis de `report-*.pdf`/`.json`) omitem nomes de ferramentas internas e provedores externos, regra verificada automaticamente em `tests/test_raiox_render.py`. O PDF padrão do ECHO (`report/echo_report.py`) preserva a capa escura original (`#0B1220` / `#00E5A8`).
 
-Os coletores das fases A, B e C rodam em paralelo (`ThreadPoolExecutor` com ordem determinística na saída e proteção de escrita no cache e na mesclagem de TLS/SSL Labs), assim como as fontes do módulo `subdomains` no `recon.sh`.
+Os coletores das fases A, B e C rodam em paralelo (`ThreadPoolExecutor` com ordem determinística na saída e proteção de escrita no cache e na mesclagem de TLS/PQC), assim como as fontes do módulo `subdomains` no `recon.sh`.
 
 ### Perfil `presales` (Fase B rápida)
 
-Entre o `quick` (~1–2 min, só passivo + apex) e o `standard` completo (top 100 portas, `urls`, `crawl`, `js` e Nuclei de até 20 min), o perfil **`presales`** executa `subdomains dns ports web tls nuclei` focado em pré-venda (~3–4 min), preservando o `standard` e o `deep` intactos:
+Entre o `quick` (segundos/poucos minutos, só passivo + apex) e o `standard` completo (top 100 portas, `urls`, `crawl`, `js` e Nuclei de até 20 min), o perfil **`presales`** executa `subdomains dns ports web tls nuclei` focado em pré-venda (janela típica de ~6–11 min em cache frio, variando conforme o tamanho da superfície e o timeout do Nuclei), preservando o `standard` e o `deep` intactos:
 
 - Portas limitadas às 11 portas críticas definidas em `ECHO_CRITICAL_PORTS` (`21,22,25,80,443,445,3306,3389,5432,8080,8443`, sobrescrevíveis por `--ports` ou `--top-ports`).
 - `--max-minutes` padrão `10` e `NUCLEI_TIMEOUT_MIN` padrão `5`.
 - Sondagem web do `httpx` ajustada para resiliência (`-t 10 -timeout 15 -retries 2`, via `HTTPX_THREADS`, `HTTPX_TIMEOUT` e `HTTPX_RETRIES`).
 - Gera normalmente `report/report-*.pdf|.json` e a Fase B completa do Raio-X (`raio-x.json`, `report/raio-x.html`, `report/raio-x.pdf`).
+
+### Principais diferenciais: `quick` (Fase A) vs. `presales` (Fase B)
+
+| Critério | `quick` (Fase A) | `presales` (Fase B) |
+|---|---|---|
+| **Tempo típico (cache frio)** | **~15–40 s** (`--max-minutes` 5) | **~6–11 min** (`--max-minutes` 10) |
+| **Descoberta de subdomínios** | Apenas `crt.sh` (teto `crt_max = 30`), sem `subfinder`/`findomain` | Paralelo: `subfinder` + `findomain` + `crt.sh` (sem teto artificial) |
+| **Resolução DNS e ativos vivos** | DoH nos até 30 nomes do `crt.sh` (inclui nomes históricos sem IP no JSON) | `dnsx` valida toda a lista e separa **Subdomínios totais** vs. **Hosts resolvidos** |
+| **Portas e serviços web** | Passivo via Shodan InternetDB (só nos IPs do apex/amostra) | Varredura ativa nas 11 portas críticas (`naabu`) + sondagem web (`httpx`) e ordenação `2xx`→`401/403`→redirects `https://` |
+| **Diagnóstico TLS e nota** | Handshake TLS + PQC apenas no apex | `tlsx` em todos os endpoints HTTPS (`certificates[]`) + nota `ssl_diagnosis.assessment` (`A+` a `F`/`T`) + PQC multi-host |
+| **Vulnerabilidades** | Sem Nuclei (exibe chamada comercial na Fase A) | Nuclei (low+, até 5 min) + prévia de 3 achados (`+N achados ocultos`) |
+| **E-mail, cabeçalhos e lookalikes** | Resumo passivo de SPF/DMARC/DNSSEC + DNSBL | Completo: SPF (10 lookups), DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, CAA, STARTTLS, RDAP, headers HTTP e `dnstwist` |
+
+> [!NOTE]
+> **Por que a contagem de subdomínios pode parecer diferente entre `quick` e `presales`?**
+> - O `quick` lê até **30 nomes históricos de certificados no `crt.sh`**, misturando subdomínios ativos e registros antigos que não resolvem mais no DNS. Além disso, o `crt.sh` oscila (HTTP 502 / *rate limit*), podendo devolver só o apex quando falha.
+> - O `presales` descobre **mais subdomínios** (combinando `subfinder`, `findomain` e `crt.sh`) e separa claramente nos KPIs: **Subdomínios** (total descoberto no escopo, incluindo histórico) e **Hosts resolvidos** (apenas o que tem IP ativo no DNS hoje e segue para portas/web/TLS). Na tabela de amostra do PDF/HTML, exibe até 10/12 linhas priorizando os hosts resolvidos; a lista integral vai em `raio-x.json`.
 
 ### Fase A — perfil `quick`
 
@@ -52,7 +69,8 @@ Reaproveita o scan do `standard` (a janela prática continua na casa de 20 a 30 
 - Três achados com evidência, descrição e correção, e o texto `+N achados ocultos`.
 - Total de e-mails únicos @domínio e os dois ou três vazamentos mais recentes da página, ordenados pela data do catálogo. Sem data, ficam no fim. Senha sempre mascarada. Coletânea marca `date_kind: publication` (data de divulgação, não a do vazamento original).
 - E-mail e DNS: SPF (incluindo a falha de mais de 10 lookups da RFC 7208), DKIM nos seletores comuns, DMARC (`p=none` e `rua`), MTA-STS, TLS-RPT, BIMI, DNSSEC (presença de DS, sem validar a cadeia inteira), CAA, STARTTLS e certificado nos MX, DNSBL e expiração do domínio via RDAP.
-- **Superfície, aplicações e prévia:** alvos pós-quânticos filtrados apenas para `https://`, entradas de cache TLS sem algoritmo são re-sondadas e a prévia de achados da fase B gera fallback automático por severidade/tags caso o template omita descrição, remediação ou evidência.
+- **Superfície, aplicações e prévia:** aplicações web ordenadas por relevância (`2xx` → `401/403` → redirects `https://` → `4xx/5xx` → redirects `http://`), preservando `location` com resumo limpo de destino de redirect (ex.: SSO/login) sem expor tokens longos na tabela; alvos pós-quânticos filtrados apenas para `https://`, entradas de cache TLS sem algoritmo são re-sondadas e a prévia de achados da fase B gera fallback automático por severidade/tags caso o template omita descrição, remediação ou evidência.
+- **Diagnóstico TLS e HSTS:** a nota (`ssl_diagnosis.assessment.grade`) avalia o domínio principal (`apex`) e só contabiliza `HSTS` para `A+` quando a resposta final em HTTPS (`final_url`) permanece no mesmo hostname avaliado (evitando herança indevida via redirect para `www` ou outro domínio). Os certificados individuais de todos os subdomínios seguem detalhados em `certificates[]`.
 - **Cabeçalhos e lookalikes:** cabeçalhos HTTP de segurança, domínios parecidos (`dnstwist` em `--registered`, só DNS, descartando respostas `!ServFail` ou não-IP; sem o binário, um gerador interno com o mesmo critério) e o pós-quântico por host.
 
 ### Fase C — export do LUCID
@@ -103,7 +121,7 @@ O Ubuntu 24.04 entrega OpenSSL 3.0.13. Esse CLI não conhece o grupo, que entrou
 
 ## Validar no Docker Desktop (Windows)
 
-Na raiz do repositório, branch `echo-viva`, no PowerShell. Estes comandos não varrem domínio de terceiro e não chamam DeHashed, Shodan, SSL Labs nem crt.sh. Os testes usam mocks e o endereço de documentação `example.com`.
+Na raiz do repositório, no PowerShell. Estes comandos não varrem domínio de terceiro e não chamam DeHashed, Shodan nem crt.sh. Os testes usam mocks e o endereço de documentação `example.com`.
 
 ```powershell
 docker build -t echo-scanner .
@@ -140,6 +158,6 @@ docker run --rm -d --name echo-api -p 127.0.0.1:8080:8080 -v "${PWD}/output:/app
 - O catálogo data-wells só é gravado quando a paginação termina (`next_page` false). Um 429 no meio adia o cache para a próxima execução.
 - DKIM olha seletores comuns, não um inventário do provedor.
 - DNSSEC confere DS no pai e não valida a cadeia.
-- SSL Labs pode estourar o timeout e ficar `failed` sem derrubar a fase B.
+- A avaliação TLS local (`tlsx` no apex + `tlsx.json` + Nuclei SSL) depende da resposta do host na porta 443; quando indisponível, o módulo fica `empty`/`skipped` sem derrubar a fase B.
 - VIP é heurística no local-part (e na lista `VIVA_VIP_EMAILS`), não um diretório de pessoas.
 - Não há teste de integração contra alvo real no CI, de propósito.

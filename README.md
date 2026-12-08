@@ -58,24 +58,29 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolves A/AAAA/CNAME, keeps only resolvable hosts | DNS only |
 | `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) ports on already-resolved IPs, connect scan without root, CDN-aware | Yes (rate-limited) |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Live web services, status, title, server, technologies, CDN | Yes |
-| `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificates: expired, self-signed, hostname mismatch, untrusted, legacy TLS | Yes |
+| `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificates: expired, self-signed, hostname mismatch, untrusted, legacy TLS, negotiated cipher | Yes |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | Historical URLs (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | No |
 | `crawl` | [katana](https://github.com/projectdiscovery/katana) | Crawls live sites (depth 3, robots/sitemap, JS parsing, time-boxed) | Yes |
 | `js` | httpx + curl | Finds live JavaScript files and extracts endpoints/URLs | Yes |
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Misconfiguration, exposure, panels, takeovers, SSL and DNS templates (low+); deep adds the `recommended` profile and info | Yes |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Web server checks (deep only, DoS tuning excluded, time-boxed) | Yes |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Passive baseline scan (deep + `--zap`, needs `zap-baseline.py`) | Yes |
-| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | Phase A JSON + HTML/PDF (`quick`). Also generates Phase B/C HTML/PDF/JSON on `presales`, `standard`, `deep` | Handshake + one GET |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, tlsx, OpenSSL 3.5 | Phase A JSON + HTML/PDF (`quick`). Also generates Phase B/C HTML/PDF/JSON (including local TLS grading) on `presales`, `standard`, `deep` | Handshake + one GET |
 
 ## Profiles
 
 | Profile | Modules | Use it for |
 |---|---|---|
-| `quick` | TLS handshake and one GET on the apex, plus crt.sh, DNS, InternetDB and a DeHashed count. No crawl, port scan, Nuclei, Nikto or ZAP | Pre-sales demo / quick Raio-X. A few minutes; `--max-minutes` defaults to 5 |
+| `quick` | TLS handshake and one GET on the apex, plus crt.sh (up to 30 names), DNS, InternetDB and a DeHashed count. No crawl, port scan, Nuclei, Nikto or ZAP | Instant pre-sales triage / quick Raio-X (~15–40 s, Phase A); `--max-minutes` defaults to 5 |
 | `passive` | subdomains, dns, urls | OSINT only; no HTTP traffic to the target |
-| `presales` | subdomains, dns, ports (11 critical ports), web, tls, nuclei | Fast pre-sales scan (~3–4 min): `--max-minutes` 10, Nuclei 5m, writes Phase B |
-| `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review |
+| `presales` | subdomains, dns, ports (11 critical ports), web, tls, nuclei | Fast full pre-sales scan (~6–11 min cold cache): `--max-minutes` 10, Nuclei 5m, writes Phase B |
+| `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review (~20–30 min) |
 | `deep` | + ports (top 1000), nuclei `recommended` profile (CVEs), nikto, zap\* | Authorized assessments with a maintenance window |
+
+**Key differences between `quick` and `presales`:**
+- **Depth vs. speed:** `quick` finishes in seconds because it skips `subfinder`/`findomain`, port scans, web probing and Nuclei; `presales` runs full passive discovery, scans the 11 critical ports, probes live HTTP services (`httpx`), inspects all HTTPS certificates (`tlsx`), computes a local TLS grade (`ssl_diagnosis.assessment`), and runs full mail/DNS, security header and lookalike (`dnstwist`) checks.
+- **Subdomains vs. Resolved hosts:** in `quick`, the *Subdomains* KPI lists up to 30 historical names from `crt.sh` (including dead records that no longer resolve in DNS, and may drop to just the apex if `crt.sh` returns 502). In `presales`, *Subdomains* counts the full passive union (`subfinder` + `findomain` + `crt.sh`), while **Resolved hosts** shows only hosts with an active DNS IP today.
+- **Web applications:** Raio-X orders active URLs by relevance (`2xx` → `401/403` → `https://` redirects → `4xx/5xx` → `http://` redirects) and summarizes `301`/`302` redirect targets (e.g., SSO/login) without long query tokens.
 
 `standard` stays the default. `quick` writes phase A (`raio-x.json`) incrementally; `presales` and `standard` write phase B (initial report); and `deep` writes phase C (full export for LUCID, with no call to LUCID). Every Raio-X phase also writes `report/raio-x.html` and `report/raio-x.pdf` without exposing internal tool or provider names. Override with `--raio-x quick|initial|full|off` (`--report` is an alias and does not change `--format`). Collectors inside each phase run in parallel while preserving deterministic output order, and phases B/C reuse the per-domain cache (`ECHO_CACHE_TTL_HOURS`, default 24). See [docs/RAIO-X.md](docs/RAIO-X.md).
 
@@ -109,13 +114,13 @@ Without root: `PREFIX=$HOME/.local SKIP_SYSTEM_PACKAGES=1 ./scripts/install.sh` 
 ### Validate on Docker Desktop (Windows)
 
 These commands do not scan third-party domains. The test uses mocks and documentation addresses
-(RFC 5737 `192.0.2.0/24` and `2001:db8::/32`). From PowerShell, at the repo root, on branch `echo-viva`:
+(RFC 5737 `192.0.2.0/24` and `2001:db8::/32`). From PowerShell, at the repo root:
 
 ```powershell
 docker build -t echo-scanner .
 docker run --rm echo-scanner --version
 docker run --rm echo-scanner -d example.com --dry-run --no-banner
-docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_port_targets.sh
+docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "bash tests/test_port_targets.sh && bash tests/test_quick_profile.sh"
 ```
 
 The image entrypoint forwards every argument except `serve` to `recon.sh`, so the test overrides it with

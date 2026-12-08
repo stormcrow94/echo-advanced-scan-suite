@@ -58,24 +58,29 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolve A/AAAA/CNAME e mantém só hosts resolvíveis | Só DNS |
 | `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) portas nos IPs já resolvidos, connect scan sem root, ciente de CDN | Sim (com limite) |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN | Sim |
-| `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificados: expirado, autoassinado, nome divergente, não confiável, TLS legado | Sim |
+| `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificados: expirado, autoassinado, nome divergente, não confiável, TLS legado e cifra negociada | Sim |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | URLs históricas (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | Não |
 | `crawl` | [katana](https://github.com/projectdiscovery/katana) | Crawling dos sites (profundidade 3, robots/sitemap, parsing de JS, tempo limitado) | Sim |
 | `js` | httpx + curl | Encontra arquivos JavaScript ativos e extrai endpoints/URLs | Sim |
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Templates de misconfiguration, exposições, painéis, takeover, SSL e DNS (low+); o deep adiciona o profile `recommended` e info | Sim |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Verificações do servidor web (só deep, sem testes de DoS, tempo limitado) | Sim |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Scan passivo baseline (deep + `--zap`, requer `zap-baseline.py`) | Sim |
-| `raiox` | crt.sh, DNS, Shodan InternetDB, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`). Também gera HTML/PDF/JSON das fases B/C em `presales`, `standard` e `deep` | Handshake + um GET |
+| `raiox` | crt.sh, DNS, Shodan InternetDB, tlsx, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`). Também gera HTML/PDF/JSON das fases B/C (incluindo avaliação TLS local) em `presales`, `standard` e `deep` | Handshake + um GET |
 
 ## Perfis
 
 | Perfil | Módulos | Quando usar |
 |---|---|---|
-| `quick` | Handshake TLS e um GET no apex, mais crt.sh, DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Demonstração de pré-venda / Raio-X rápido. Poucos minutos; `--max-minutes` padrão 5 |
+| `quick` | Handshake TLS e um GET no apex, mais crt.sh (até 30 nomes), DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Triagem/demonstração instantânea de pré-venda (~15–40 s, Fase A); `--max-minutes` padrão 5 |
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
-| `presales` | subdomains, dns, ports (11 portas críticas), web, tls, nuclei | Scan rápido para pré-venda (~3–4 min): `--max-minutes` 10, Nuclei 5 min, grava a fase B |
-| `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa |
+| `presales` | subdomains, dns, ports (11 portas críticas), web, tls, nuclei | Pré-venda completa e rápida (~6–11 min em cache frio): `--max-minutes` 10, Nuclei 5 min, grava a fase B |
+| `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa (~20–30 min) |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
+
+**Principais diferenças entre `quick` e `presales`:**
+- **Profundidade vs. velocidade:** o `quick` fecha em segundos porque não enumera subdomínios via `subfinder`/`findomain` nem varre portas/web/Nuclei; o `presales` faz descoberta completa, testa as 11 portas críticas, sonda HTTP (`httpx`), inspeciona todos os certificados (`tlsx`), calcula a nota TLS local (`ssl_diagnosis.assessment`), valida e-mail (SPF/DKIM/DMARC/STARTTLS/RDAP), cabeçalhos e domínios parecidos (`dnstwist`).
+- **Subdomínios vs. Hosts resolvidos:** no `quick`, o KPI *Subdomínios* lista até 30 nomes históricos do `crt.sh` (incluindo domínios que já não resolvem no DNS, e pode cair para 1 se o `crt.sh` der 502). No `presales`, *Subdomínios* traz toda a união passiva (`subfinder` + `findomain` + `crt.sh`), enquanto **Hosts resolvidos** mostra apenas o subconjunto com IP ativo no DNS hoje.
+- **Aplicações Web:** o Raio-X ordena as URLs ativas por relevância (`2xx` → `401/403` → redirects `https://` → `4xx/5xx` → redirects `http://`) e resume destinos de `301`/`302` (ex.: SSO/login) sem tokens longos.
 
 O `standard` continua sendo o padrão. O `quick` grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim; `presales` e `standard` gravam a fase B (relatório inicial); e `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). Toda fase também gera `report/raio-x.html` e `report/raio-x.pdf` sem citar ferramentas ou provedores externos. A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). Os coletores de cada fase rodam em paralelo mantendo a ordem determinística, e as fases B/C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h). O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
 
@@ -109,13 +114,13 @@ Sem root: `PREFIX=$HOME/.local SKIP_SYSTEM_PACKAGES=1 ./scripts/install.sh` (ins
 ### Validar no Docker Desktop (Windows)
 
 Estes comandos não varrem domínios de terceiros. O teste usa mocks e endereços de documentação
-(RFC 5737 `192.0.2.0/24` e `2001:db8::/32`). No PowerShell, na raiz do repositório, na branch `echo-viva`:
+(RFC 5737 `192.0.2.0/24` e `2001:db8::/32`). No PowerShell, na raiz do repositório:
 
 ```powershell
 docker build -t echo-scanner .
 docker run --rm echo-scanner --version
 docker run --rm echo-scanner -d example.com --dry-run --no-banner
-docker run --rm --entrypoint bash -v "${PWD}:/work" -w /work echo-scanner tests/test_port_targets.sh
+docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "bash tests/test_port_targets.sh && bash tests/test_quick_profile.sh"
 ```
 
 A imagem usa `entrypoint.sh`, que manda qualquer argumento (exceto `serve`) para `recon.sh`. O teste
