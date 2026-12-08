@@ -152,6 +152,144 @@ class HttpAndCertTest(unittest.TestCase):
         self.assertTrue(prev["visible"][0]["remediation"])
         self.assertEqual(prev["visible"][0]["evidence"], ["https://portal.example.com/Foobar-debug.aspx"])
 
+    def test_local_tlsx_grading_rules(self):
+        from raiox.tls_assessment import collect_tls_local, compute_tls_grade
+
+        g_aplus, _ = compute_tls_grade(
+            protocols=["TLS 1.2", "TLS 1.3"],
+            insecure_ciphers=[], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=False, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_aplus, "A+")
+
+        g_c, reasons_c = compute_tls_grade(
+            protocols=["TLS 1.0", "TLS 1.2", "TLS 1.3"],
+            insecure_ciphers=[], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=False, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_c, "C")
+        self.assertTrue(any("TLS 1.0" in r for r in reasons_c))
+
+        g_f, _ = compute_tls_grade(
+            protocols=["TLS 1.2"],
+            insecure_ciphers=["ECDHE-RSA-RC4-SHA"], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=False, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_f, "F")
+
+        g_t, _ = compute_tls_grade(
+            protocols=["TLS 1.2", "TLS 1.3"],
+            insecure_ciphers=[], triple_des_ciphers=[], weak_ciphers=[], static_rsa_ciphers=[],
+            expired=False, self_signed=True, mismatched=False, untrusted=False,
+            ssl_findings=[], has_hsts=True,
+        )
+        self.assertEqual(g_t, "T")
+
+        tmp = Path(self._tmpdir())
+        (tmp / "tls").mkdir()
+        (tmp / "tls" / "tlsx.json").write_text(json.dumps({
+            "host": "example.com", "port": "443", "tls_version": "tls12",
+            "version-enum": ["TLS1.1", "TLS1.2"],
+            "cipher-enum": ["ECDHE-RSA-AES128-GCM-SHA256"],
+        }) + "\n", encoding="utf-8")
+        st, res = collect_tls_local("example.com", tmp, DomainCache(tmp / "cache", "example.com", 24, raiox_helpers.clock),
+                                    runner=lambda _d: ("missing", None))
+        self.assertEqual(st, "ok")
+        self.assertEqual(res["grade"], "C")
+        self.assertEqual(res["protocols"], ["TLS 1.1", "TLS 1.2"])
+
+        # Formato real do tlsx 1.5.0: cipher_enum com dicts por versão/categoria
+        (tmp / "tls" / "tlsx.json").write_text(json.dumps({
+            "host": "example.com", "port": "443", "tls_version": "tls13",
+            "version_enum": ["tls13", "tls12"],
+            "cipher_enum": [
+                {"version": "tls13", "ciphers": {}},
+                {"version": "tls12", "ciphers": {
+                    "weak": ["ECDHE-ECDSA-AES128-SHA256"],
+                    "secure": ["ECDHE-ECDSA-AES128-GCM-SHA256"],
+                }},
+            ],
+        }) + "\n", encoding="utf-8")
+        st2, res2 = collect_tls_local("example.com", tmp, DomainCache(tmp / "cache2", "example.com", 24, raiox_helpers.clock),
+                                      runner=lambda _d: ("missing", None))
+        self.assertEqual(st2, "ok")
+        self.assertEqual(res2["grade"], "B")
+        self.assertEqual(res2["weak_ciphers"], ["ECDHE-ECDSA-AES128-SHA256"])
+
+    def test_web_applications_sort_and_redirect_labels(self):
+        from echo_report import web_sort_key
+        from raiox.view import app_title_label
+
+        rows = [
+            {"url": "http://zabbix.example.com", "status_code": 301, "title": "301 Moved Permanently",
+             "location": "https://zabbix.example.com/"},
+            {"url": "https://old.example.com", "status_code": 404, "title": "", "location": ""},
+            {"url": "https://n8n.example.com", "status_code": 302, "title": "302 Found",
+             "location": "https://login.microsoftonline.com/tenant/oauth2/authorize?client_id=abc"},
+            {"url": "https://portal.example.com", "status_code": 403, "title": "403 Forbidden", "location": ""},
+            {"url": "http://dev.example.com", "status_code": 200, "title": "Dev", "location": ""},
+            {"url": "https://zabbix.example.com", "status_code": 200, "title": "Zabbix", "location": ""},
+        ]
+        ordered = [r["url"] for r in sorted(rows, key=web_sort_key)]
+        self.assertEqual(ordered, [
+            "https://zabbix.example.com",
+            "http://dev.example.com",
+            "https://portal.example.com",
+            "https://n8n.example.com",
+            "https://old.example.com",
+            "http://zabbix.example.com",
+        ])
+        self.assertEqual(app_title_label(rows[0]), "→ zabbix.example.com")
+        sso_label = app_title_label(rows[2])
+        self.assertTrue(sso_label.startswith("→ SSO (login.microsoftonline.com"))
+        self.assertNotIn("client_id=", sso_label)
+        self.assertEqual(app_title_label(rows[5]), "Zabbix")
+
+    def test_hsts_redirect_to_another_host_does_not_grant_aplus(self):
+        from raiox.tls_assessment import collect_tls_local, refine_assessment_with_context
+
+        tmp = Path(self._tmpdir())
+        (tmp / "tls").mkdir()
+        (tmp / "tls" / "tlsx.json").write_text(json.dumps({
+            "host": "example.com", "port": "443", "tls_version": "tls13",
+            "version_enum": ["tls12", "tls13"],
+            "cipher_enum": [{"version": "tls13", "ciphers": {"secure": ["TLS_AES_128_GCM_SHA256"]}}],
+        }) + "\n", encoding="utf-8")
+
+        cache_offhost = DomainCache(tmp / "c1", "example.com", 24, raiox_helpers.clock)
+        st, assess = collect_tls_local("example.com", tmp, cache_offhost, runner=lambda _d: ("missing", None))
+        self.assertEqual(st, "ok")
+        doc_offhost = {
+            "ssl_diagnosis": {"assessment": dict(assess)},
+            "http_headers": [{
+                "url": "https://example.com/",
+                "final_url": "https://www.example.com/",
+                "status_code": 200,
+                "present": {"strict-transport-security": "max-age=31536000"},
+            }],
+            "post_quantum": {"hosts": []},
+        }
+        refine_assessment_with_context(doc_offhost, "example.com", cache=cache_offhost)
+        self.assertEqual(doc_offhost["ssl_diagnosis"]["assessment"]["grade"], "A")
+
+        cache_samehost = DomainCache(tmp / "c2", "example.com", 24, raiox_helpers.clock)
+        _, assess2 = collect_tls_local("example.com", tmp, cache_samehost, runner=lambda _d: ("missing", None))
+        doc_samehost = {
+            "ssl_diagnosis": {"assessment": dict(assess2)},
+            "http_headers": [{
+                "url": "https://example.com/",
+                "final_url": "https://example.com/pt-br/",
+                "status_code": 200,
+                "present": {"strict-transport-security": "max-age=31536000"},
+            }],
+            "post_quantum": {"hosts": []},
+        }
+        refine_assessment_with_context(doc_samehost, "example.com", cache=cache_samehost)
+        self.assertEqual(doc_samehost["ssl_diagnosis"]["assessment"]["grade"], "A+")
+
     def _tmpdir(self):
         import tempfile
         path = tempfile.mkdtemp()

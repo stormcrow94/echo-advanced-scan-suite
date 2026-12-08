@@ -91,11 +91,21 @@ class RaioxParallelTest(unittest.TestCase):
                 routes, includes = raiox_helpers.phase_b_routes()
                 base_transport = raiox_helpers.MapTransport(routes)
 
+                def delayed_tls_runner(domain):
+                    time.sleep(ssl_delay)
+                    return "ok", {
+                        "host": domain,
+                        "port": "443",
+                        "tls_version": "tls13",
+                        "version-enum": ["TLS1.2", "TLS1.3"],
+                        "cipher-enum": ["TLS_AES_128_GCM_SHA256"],
+                    }
+
                 ctx = Ctx(
                     domain="example.com",
                     scan_dir=scan,
                     cache=DomainCache(tmp_path / "cache", "example.com", ttl_hours=24, clock=raiox_helpers.clock),
-                    transport=_DelayedTransport(base_transport, ssl_delay),
+                    transport=base_transport,
                     resolver=raiox_helpers.MapResolver(raiox_helpers.mail_table(includes)),
                     probes=_DelayedProbes(tls_delay),
                     catalog=load_catalog(),
@@ -104,10 +114,11 @@ class RaioxParallelTest(unittest.TestCase):
                     profile="standard",
                     clock=raiox_helpers.clock,
                     lookalike_runner=lambda _d: ("missing", None),
+                    tls_runner=delayed_tls_runner,
                 )
                 doc = run_phase_b(ctx)
                 self.assertEqual(doc["status"], "complete")
-                self.assertEqual(doc["ssl_diagnosis"]["ssllabs"]["grade"], "A")
+                self.assertEqual(doc["ssl_diagnosis"]["assessment"]["grade"], "A+")
                 self.assertGreaterEqual(len(doc["ssl_diagnosis"]["rsa"]), 1)
                 self.assertEqual(doc["ssl_diagnosis"]["rsa"][0]["algorithm"], "RSA")
                 self.assertFalse(list(scan.glob(".*.tmp")))

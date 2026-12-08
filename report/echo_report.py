@@ -177,6 +177,27 @@ def zap_findings(scan: Path) -> list[dict]:
     return out
 
 
+def web_sort_key(item: dict) -> tuple[int, int, str]:
+    """Ordena aplicações web priorizando respostas ativas (2xx, 401/403) e HTTPS antes de redirects HTTP."""
+    url = str(item.get("url") or "")
+    is_http = 1 if url.startswith("http://") else 0
+    try:
+        code = int(item.get("status_code") or 0)
+    except (TypeError, ValueError):
+        code = 0
+    if 200 <= code < 300:
+        tier = 0
+    elif code in (401, 403):
+        tier = 1
+    elif code in (301, 302, 303, 307, 308):
+        tier = 4 if is_http else 2
+    elif code >= 400:
+        tier = 3 if not is_http else 5
+    else:
+        tier = 6
+    return (tier, is_http, url)
+
+
 def _strip_html(s: str) -> str:
     import re
     return re.sub(r"<[^>]+>", " ", s or "").strip()
@@ -305,7 +326,7 @@ def build_model(scan: Path, lang: str, title: str | None, client: str | None,
             "cdn": r.get("cdn_name") or ("yes" if r.get("cdn") else ""),
             "location": r.get("location") or "",
         })
-    web.sort(key=lambda w: w["url"])
+    web.sort(key=web_sort_key)
 
     tls_assets, tls_findings = tls_assets_and_findings(scan, lang)
     findings = nuclei_findings(scan) + nikto_findings(scan) + zap_findings(scan) + tls_findings

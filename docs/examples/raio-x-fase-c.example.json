@@ -718,11 +718,17 @@
     }
   ],
   "ssl_diagnosis": {
-    "ssllabs": {
+    "assessment": {
+      "engine": "local-tlsx",
       "status": "ok",
-      "grade": "A",
+      "grade": "A+",
       "key_alg": "RSA",
       "key_size": 2048,
+      "protocols": ["TLS 1.2", "TLS 1.3"],
+      "weak_ciphers": [],
+      "vulnerabilities": [],
+      "grade_reasons": [],
+      "hosts_evaluated": 4,
       "cached": true,
       "detail": ""
     },

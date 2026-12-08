@@ -596,7 +596,7 @@ if should_run tls tlsx; then
     mod_begin "Certificados TLS (tlsx)"
     grep -E '^https://' "$ALIVE" | sed -E 's#^https://##; s#/.*$##' | awk -F: '{print ($2==""? $1":443" : $0)}' | sort -u > "$OUT/tls/targets.txt"
     if [[ -s "$OUT/tls/targets.txt" ]]; then
-        timeout 10m tlsx -l "$OUT/tls/targets.txt" -c 10 -silent -duc -json -tv -ex -ss -mm -un -o "$OUT/tls/tlsx.json" >/dev/null 2>"$OUT/tls/tlsx.err"
+        timeout 10m tlsx -l "$OUT/tls/targets.txt" -c 10 -silent -duc -json -tv -cipher -ex -ss -mm -un -o "$OUT/tls/tlsx.json" >/dev/null 2>"$OUT/tls/tlsx.err"
         if tool_fatal "$OUT/tls/tlsx.err"; then mod_end tls failed "$(fatal_msg "$OUT/tls/tlsx.err")"
         else mod_end tls ok "$(count "$OUT/tls/tlsx.json") certificados analisados"; fi
     else

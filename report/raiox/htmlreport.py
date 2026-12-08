@@ -6,6 +6,7 @@ from html import escape
 from viva_theme import BLUE, FONT_BODY, FONT_HEADING, MAGENTA, NAVY, VIOLET
 
 from raiox.view import (
+    app_title_label,
     build_kpis,
     clean_report_text,
     email_posture_rows,
@@ -69,7 +70,7 @@ def _surface_section(doc: dict, phase: str) -> str:
             [
                 f'<code>{_e(a.get("url"))}</code>',
                 _e(a.get("status_code") or "-"),
-                _e(a.get("title") or "-"),
+                _e(app_title_label(a)),
                 _e(", ".join((a.get("technologies") or [])[:6]) or "-"),
             ]
             for a in apps[:15]
@@ -199,11 +200,14 @@ def _pqc_and_tls_section(doc: dict, phase: str) -> str:
         _table(["Host:Porta", "Tipo", "TLS 1.3", "Grupo / KEX", "Certificado", "Pós-quântico"], rows),
     ]
     if phase in ("b", "c"):
-        ssl_diag = (doc.get("ssl_diagnosis") or {}).get("ssllabs") or {}
+        sd = doc.get("ssl_diagnosis") or {}
+        ssl_diag = sd.get("assessment") or sd.get("ssllabs") or {}
         if ssl_diag:
+            protos = ", ".join(ssl_diag.get("protocols") or [])
             parts.append(
-                f'<p class="muted"><strong>Diagnóstico SSL/TLS externo:</strong> status={_e(ssl_diag.get("status"))} '
-                f'{("· nota " + _e(ssl_diag.get("grade"))) if ssl_diag.get("grade") else ""} '
+                f'<p class="muted"><strong>Diagnóstico SSL/TLS:</strong> status={_e(ssl_diag.get("status"))} '
+                f'{("· nota <strong>" + _e(ssl_diag.get("grade")) + "</strong>") if ssl_diag.get("grade") else ""} '
+                f'{("· protocolos: " + _e(protos)) if protos else ""} '
                 f'{("· " + _e(clean_report_text(ssl_diag.get("detail")))) if ssl_diag.get("detail") else ""}</p>'
             )
     recs = "".join(f"<li>{_e(item)}</li>" for item in (pq.get("recommendations") or []))

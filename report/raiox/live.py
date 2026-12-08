@@ -136,12 +136,12 @@ class LiveProbes:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 headers = {key.lower(): value for key, value in resp.headers.items()}
-                return {"status_code": resp.status, "headers": headers, "error": ""}
+                return {"status_code": resp.status, "final_url": resp.geturl() or url, "headers": headers, "error": ""}
         except urllib.error.HTTPError as exc:
             headers = {key.lower(): value for key, value in (exc.headers or {}).items()}
-            return {"status_code": exc.code, "headers": headers, "error": ""}
+            return {"status_code": exc.code, "final_url": exc.geturl() or url, "headers": headers, "error": ""}
         except Exception:
-            return {"status_code": None, "headers": {}, "error": "falha"}
+            return {"status_code": None, "final_url": "", "headers": {}, "error": "falha"}
 
     def starttls(self, host: str, port: int = 25) -> dict:
         empty = {"ok": False, "cert_algorithm": "", "cert_bits": None, "not_after": "", "detail": ""}

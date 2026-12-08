@@ -842,6 +842,7 @@ def collect_headers(urls, http_get, cache=None):
         rows.append(
             {
                 "url": url,
+                "final_url": str(got.get("final_url") or url),
                 "status_code": got.get("status_code"),
                 "present": present,
                 "missing": missing,

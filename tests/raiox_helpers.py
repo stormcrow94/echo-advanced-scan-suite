@@ -107,6 +107,7 @@ class FakeProbes:
         self.http_calls.append(url)
         return {
             "status_code": 200,
+            "final_url": url,
             "headers": {"strict-transport-security": "max-age=31536000"},
             "error": "",
         }
@@ -218,10 +219,6 @@ def phase_b_routes():
     return [
         *dehashed_routes(),
         *catalog_routes(),
-        {"method": "GET", "match": "api.ssllabs.com", "status": 200, "body": {
-            "status": "READY",
-            "endpoints": [{"grade": "A", "details": {"key": {"alg": "RSA", "size": 2048}}}],
-        }},
         {"method": "GET", "match": "rdap.org", "status": 200, "body": {
             "events": [{"eventAction": "expiration", "eventDate": "2027-11-25T00:00:00Z"}],
             "entities": [{"roles": ["registrar"], "vcardArray": ["vcard", [["fn", {}, "text", "Example Registrar"]]]}],
