@@ -11,7 +11,7 @@
 # #############################################################################
 set -uo pipefail
 
-ECHO_VERSION="2026.12.0"
+ECHO_VERSION="2026.12.2"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 if [[ ! -f "${SCRIPT_DIR}/scripts/port_targets.sh" ]]; then
     printf '%s\n' "scripts/port_targets.sh ausente" >&2
@@ -118,17 +118,17 @@ USAGE
 }
 
 # === MÓDULOS E PERFIS ===
-ALL_MODULES=(raiox subdomains dns ports web tls urls crawl js nuclei nikto zap)
+ALL_MODULES=(raiox subdomains dns takeovers ports ssh_audit cloud web tls urls crawl js nuclei nikto zap)
 # shellcheck disable=SC2034  # lidas via expansão indireta ${!profile_var}
 PROFILE_quick="raiox"
 # shellcheck disable=SC2034
 PROFILE_passive="subdomains dns urls"
 # shellcheck disable=SC2034
-PROFILE_presales="subdomains dns ports web tls nuclei"
+PROFILE_presales="subdomains dns takeovers ports ssh_audit cloud web tls nuclei"
 # shellcheck disable=SC2034
-PROFILE_standard="subdomains dns ports web tls urls crawl js nuclei"
+PROFILE_standard="subdomains dns takeovers ports ssh_audit cloud web tls urls crawl js nuclei"
 # shellcheck disable=SC2034
-PROFILE_deep="subdomains dns ports web tls urls crawl js nuclei nikto zap"
+PROFILE_deep="subdomains dns takeovers ports ssh_audit cloud web tls urls crawl js nuclei nikto zap"
 
 # === DEFAULTS (podem vir do ambiente) ===
 DOMAIN=""
@@ -215,9 +215,9 @@ fi
 # === DEPENDÊNCIAS ===
 # ferramenta -> módulos que dependem dela
 declare -A TOOL_FOR=(
-    [subfinder]="subdomains" [findomain]="subdomains" [dnsx]="dns" [naabu]="ports"
-    [httpx]="web js" [tlsx]="tls" [waymore]="urls" [katana]="crawl js" [nuclei]="nuclei"
-    [nikto]="nikto" [jq]="core" [curl]="core" [python3]="report"
+    [subfinder]="subdomains" [findomain]="subdomains" [alterx]="subdomains" [dnsx]="dns" [naabu]="ports"
+    [httpx]="web js" [tlsx]="tls" [waymore]="urls" [katana]="crawl js" [gitleaks]="js" [nuclei]="nuclei"
+    [nikto]="nikto" [ssh-audit]="ssh_audit" [jq]="core" [curl]="core" [python3]="report"
 )
 
 # O binário "httpx" pode ser o cliente Python homônimo (pip install httpx).
@@ -235,7 +235,7 @@ tool_ok() {
 check_deps() {
     local missing=0 t
     section "Verificação de dependências"
-    for t in jq curl python3 subfinder findomain dnsx naabu httpx tlsx waymore katana nuclei nikto; do
+    for t in jq curl python3 subfinder findomain alterx dnsx naabu httpx tlsx waymore katana gitleaks nuclei nikto ssh-audit; do
         if tool_ok "$t"; then
             ok "$(printf '%-10s' "$t") -> $(command -v "$t")"
         else
@@ -512,6 +512,17 @@ fi
 # 2) DNS
 if should_run dns dnsx; then
     mod_begin "Resolução DNS"
+    # Permutação inteligente de subdomínios (alterx + dnsx) somente em perfis standard/deep
+    if [[ ("$PROFILE" == "standard" || "$PROFILE" == "deep") ]] && enabled subdomains && tool_ok alterx && [[ -s "$SUBS" ]]; then
+        timeout 90 alterx -l "$SUBS" -silent 2>/dev/null | head -n 500 > "$OUT/subdomains/alterx_cand.txt" || true
+        if [[ -s "$OUT/subdomains/alterx_cand.txt" ]]; then
+            timeout 90 dnsx -l "$OUT/subdomains/alterx_cand.txt" -rl "$RATE" -t 25 -silent -duc > "$OUT/subdomains/alterx.txt" 2>/dev/null || true
+            if [[ -s "$OUT/subdomains/alterx.txt" ]]; then
+                cat "$SUBS" "$OUT/subdomains/alterx.txt" | tr -d '\r' | tr '[:upper:]' '[:lower:]' | in_scope | sort -u > "${SUBS}.tmp" && mv "${SUBS}.tmp" "$SUBS"
+            fi
+        fi
+        rm -f "$OUT/subdomains/alterx_cand.txt"
+    fi
     timeout 10m dnsx -l "$SUBS" -rl "$RATE" -t 25 -silent -duc -a -aaaa -cname -resp -json -o "$OUT/hosts/dns.json" >/dev/null 2>"$OUT/hosts/dnsx.err"
     # Redes com proxy transparente "fake-IP" (198.18.0.0/15) devolvem o mesmo IP falso para tudo:
     # varredura de portas e IPs ficam sem sentido nesse ambiente.
@@ -531,6 +542,23 @@ if should_run dns dnsx; then
     elif [[ "$n" -gt 0 ]]; then mod_end dns ok "$n hosts resolvidos"; else mod_end dns empty "nenhum host resolvido"; fi
 else
     [[ -s "$RESOLVED" ]] || cp "$SUBS" "$RESOLVED"
+fi
+
+# 2b) Subdomain Takeover (CNAMEs órfãos + fingerprint HTTP)
+if enabled takeovers; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        skip_mod takeovers "python3 ausente"
+    elif ! budget_left; then
+        skip_mod takeovers "orçamento de tempo (${MAX_SCAN_MINUTES} min) esgotado"
+    else
+        mod_begin "Subdomain Takeover"
+        tk_n=$(python3 "${SCRIPT_DIR}/report/takeovers.py" --scan-dir "$OUT" 2>>"$OUT/vulns/takeovers.err" || echo 0)
+        if [[ "${tk_n:-0}" -gt 0 ]]; then
+            mod_end takeovers ok "${tk_n} candidato(s) a takeover"
+        else
+            mod_end takeovers empty "nenhum CNAME órfão encontrado"
+        fi
+    fi
 fi
 
 # 3) Portas (connect scan sem root, limitado por rate e excluindo CDN).
@@ -574,6 +602,43 @@ elif should_run ports naabu; then
         elif grep -qa 'no valid ipv4 or ipv6 targets' "$OUT/hosts/naabu.err"; then mod_end ports empty "nenhum alvo resolvível para varredura de portas"
         elif tool_fatal "$OUT/hosts/naabu.err"; then mod_end ports failed "$(fatal_msg "$OUT/hosts/naabu.err")"
         else mod_end ports empty "nenhuma porta aberta encontrada"; fi
+    fi
+fi
+
+# 3b) Auditoria de SSH (ssh-audit em hosts com porta 22 aberta)
+if should_run ssh_audit ssh-audit; then
+    mod_begin "Auditoria SSH (ssh-audit)"
+    awk -F: '$NF==22 {print $1}' "$PORTS" | sort -u | head -n 5 > "$OUT/hosts/ssh_targets.txt"
+    if [[ ! -s "$OUT/hosts/ssh_targets.txt" ]]; then
+        mod_end ssh_audit empty "nenhum host com porta 22 aberta"
+    else
+        : > "$OUT/vulns/ssh_audit_raw.jsonl"
+        ssh_c=0
+        while IFS= read -r shost; do
+            [[ -z "$shost" ]] && continue
+            ssh_c=$((ssh_c + 1))
+            timeout 12 ssh-audit -j "$shost" 2>>"$OUT/vulns/ssh_audit.err" | jq -c --arg t "$shost" '. + {target: $t}' >> "$OUT/vulns/ssh_audit_raw.jsonl" || true
+        done < "$OUT/hosts/ssh_targets.txt"
+        jq -s '.' "$OUT/vulns/ssh_audit_raw.jsonl" > "$OUT/vulns/ssh_audit.json" 2>/dev/null || echo "[]" > "$OUT/vulns/ssh_audit.json"
+        rm -f "$OUT/vulns/ssh_audit_raw.jsonl"
+        mod_end ssh_audit ok "${ssh_c} host(s) SSH auditados"
+    fi
+fi
+
+# 3c) Buckets públicos em nuvem (AWS S3 / GCP / Azure Blob)
+if enabled cloud; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        skip_mod cloud "python3 ausente"
+    elif ! budget_left; then
+        skip_mod cloud "orçamento de tempo (${MAX_SCAN_MINUTES} min) esgotado"
+    else
+        mod_begin "Armazenamento em Nuvem (Buckets)"
+        cl_n=$(python3 "${SCRIPT_DIR}/report/cloud_buckets.py" --domain "$DOMAIN" --out "$OUT/vulns/cloud_buckets.json" 2>>"$OUT/vulns/cloud.err" || echo 0)
+        if [[ "${cl_n:-0}" -gt 0 ]]; then
+            mod_end cloud ok "${cl_n} bucket(s) públicos encontrados"
+        else
+            mod_end cloud empty "nenhum bucket público encontrado"
+        fi
     fi
 fi
 
@@ -674,14 +739,40 @@ if should_run js httpx curl; then
         httpx -l "$OUT/js/js_candidates.txt" -rl "$RATE" -t 10 -silent -duc -no-color -mc 200 -json -o "$OUT/js/httpx_js.json" >/dev/null 2>>"$OUT/js/errors.log"
         jq -r 'select((.content_type // "") | test("javascript|ecmascript|text/plain")) | .url' "$OUT/js/httpx_js.json" 2>/dev/null \
             | sort -u | head -n "$JS_MAX" > "$OUT/js/js_urls.txt"
+        mkdir -p "$OUT/js/files"
+        js_idx=0
         while IFS= read -r jsurl; do
-            curl -fsSL -m 15 --max-filesize 3000000 -A "Mozilla/5.0 (ECHO-scan)" "$jsurl" 2>/dev/null \
-              | grep -aoE "[\"'\`](https?://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{4,}|/[A-Za-z0-9_][A-Za-z0-9._~/?#@!$&()*+,;=%-]{2,})[\"'\`]" \
-              | tr -d "\"'\`" | grep -avE '\.(png|jpe?g|gif|svg|css|woff2?|ttf|ico)(\?|$)' \
-              | sed "s#^#${jsurl}\t#"
+            js_idx=$((js_idx + 1))
+            js_file="$OUT/js/files/${js_idx}.js"
+            if curl -fsSL -m 15 --max-filesize 3000000 -A "Mozilla/5.0 (ECHO-scan)" "$jsurl" -o "$js_file" 2>/dev/null; then
+                grep -aoE "[\"'\`](https?://[A-Za-z0-9._~:/?#@!$&()*+,;=%-]{4,}|/[A-Za-z0-9_][A-Za-z0-9._~/?#@!$&()*+,;=%-]{2,})[\"'\`]" "$js_file" \
+                  | tr -d "\"'\`" | grep -avE '\.(png|jpe?g|gif|svg|css|woff2?|ttf|ico)(\?|$)' \
+                  | sed "s#^#${jsurl}\t#"
+            fi
             sleep "$(awk -v r="$RATE" 'BEGIN{printf "%.3f", 1/r}')"
         done < "$OUT/js/js_urls.txt" | awk -F'\t' '!seen[$2]++' > "$OUT/js/endpoints_by_file.tsv"
         cut -f2 "$OUT/js/endpoints_by_file.tsv" | sort -u > "$OUT/js/endpoints.txt"
+        if tool_ok gitleaks && [[ -d "$OUT/js/files" ]]; then
+            timeout 60 gitleaks dir "$OUT/js/files" --report-format json --report-path "$OUT/vulns/gitleaks.raw.json" --exit-code 0 >/dev/null 2>>"$OUT/js/errors.log" || true
+            if [[ -s "$OUT/vulns/gitleaks.raw.json" ]] && command -v python3 >/dev/null 2>&1; then
+                python3 -c '
+import json, pathlib, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+try:
+    rows = json.loads(src.read_text(encoding="utf-8"))
+except Exception:
+    rows = []
+out = []
+for r in rows if isinstance(rows, list) else []:
+    sec = str(r.get("Secret") or "")
+    masked = (sec[:3] + "*" * min(12, max(4, len(sec) - 6)) + sec[-3:]) if len(sec) > 8 else "*" * len(sec)
+    out.append({"RuleID": r.get("RuleID", ""), "File": r.get("File", ""), "Secret": masked})
+dst.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+' "$OUT/vulns/gitleaks.raw.json" "$OUT/vulns/gitleaks.json"
+            fi
+            rm -f "$OUT/vulns/gitleaks.raw.json"
+        fi
+        rm -rf "$OUT/js/files"
     fi
     mod_end js ok "$(count "$OUT/js/js_urls.txt") arquivos JS, $(count "$OUT/js/endpoints.txt") endpoints"
 fi

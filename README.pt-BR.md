@@ -54,18 +54,21 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 
 | Módulo | Ferramenta(s) | O que faz | Toca o alvo? |
 |---|---|---|---|
-| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Enumeração passiva e paralela de subdomínios (Certificate Transparency + fontes públicas) | Não |
+| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), [alterx](https://github.com/projectdiscovery/alterx), crt.sh | Enumeração passiva e paralela de subdomínios + permutações inteligentes (`standard`/`deep`) | Não (só DNS para `alterx`) |
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolve A/AAAA/CNAME e mantém só hosts resolvíveis | Só DNS |
+| `takeovers` | `report/takeovers.py` | Detecta CNAMEs órfãos e candidatos a Subdomain Takeover | DNS + HTTP leve |
 | `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) portas nos IPs já resolvidos, connect scan sem root, ciente de CDN | Sim (com limite) |
-| `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN | Sim |
+| `ssh_audit` | [ssh-audit](https://github.com/jtesta/ssh-audit) | Audita serviços SSH expostos (porta 22) para cifras/KEX fracos e CVEs | Sim |
+| `cloud` | `report/cloud_buckets.py` | Descobre buckets públicos em nuvem (AWS S3, GCP Storage, Azure Blob) | APIs de Cloud |
+| `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN (+ checagem de EOL nos relatórios) | Sim |
 | `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificados: expirado, autoassinado, nome divergente, não confiável, TLS legado e cifra negociada | Sim |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | URLs históricas (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | Não |
 | `crawl` | [katana](https://github.com/projectdiscovery/katana) | Crawling dos sites (profundidade 3, robots/sitemap, parsing de JS, tempo limitado) | Sim |
-| `js` | httpx + curl | Encontra arquivos JavaScript ativos e extrai endpoints/URLs | Sim |
+| `js` | httpx + curl + [gitleaks](https://github.com/gitleaks/gitleaks) | Encontra arquivos JavaScript ativos, extrai endpoints/URLs e varre segredos localmente nos JS baixados | Sim (coleta JS) |
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Templates de misconfiguration, exposições, painéis, takeover, SSL e DNS (low+); o deep adiciona o profile `recommended` e info | Sim |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Verificações do servidor web (só deep, sem testes de DoS, tempo limitado) | Sim |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Scan passivo baseline (deep + `--zap`, requer `zap-baseline.py`) | Sim |
-| `raiox` | crt.sh, DNS, Shodan InternetDB, tlsx, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`). Também gera HTML/PDF/JSON das fases B/C (incluindo avaliação TLS local) em `presales`, `standard` e `deep` | Handshake + um GET |
+| `raiox` | crt.sh, CertSpotter, DNS/DoH, InternetDB, CISA KEV/EPSS, tlsx, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`, com inspeção profunda no apex, SaaS footprint, ransomware/stealers e score). Também gera HTML/PDF/JSON das fases B/C | Handshake + um GET |
 
 ## Perfis
 
@@ -73,7 +76,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
 |---|---|---|
 | `quick` | Handshake TLS e um GET no apex, mais crt.sh (até 30 nomes), DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Triagem/demonstração instantânea de pré-venda (~15–40 s, Fase A); `--max-minutes` padrão 5 |
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
-| `presales` | subdomains, dns, ports (11 portas críticas), web, tls, nuclei | Pré-venda completa e rápida (~6–11 min em cache frio): `--max-minutes` 10, Nuclei 5 min, grava a fase B |
+| `presales` | subdomains, dns, takeovers, ports (11 portas críticas), ssh_audit, cloud, web, tls, nuclei | Pré-venda completa e rápida (~6–11 min em cache frio): `--max-minutes` 10, Nuclei 5 min, grava a fase B |
 | `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa (~20–30 min) |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
 

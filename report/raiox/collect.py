@@ -12,6 +12,11 @@ from urllib.parse import quote
 from raiox.breaches import PUBLICATION_NOTE, BreachCatalog
 from raiox.dehashed import MENTIONS_LABEL, DehashedClient, DehashedResult
 from raiox.pqc import CERT_NOTE, blank_host, indicator_for
+from raiox.quick_intel import (
+    analyze_apex_probe,
+    analyze_email_spoofability,
+    detect_dangling_cnames,
+)
 
 SECURITY_HEADERS = (
     "strict-transport-security",
@@ -88,15 +93,12 @@ def _txt(resolver, name: str) -> tuple[str, list[str]]:
     return "ok", rows
 
 
-def collect_surface(domain, transport, resolver, cache, max_names=30):
-    hit = cache.get("surface")
-    if hit:
-        return hit["status"], {"attack_surface": hit["attack_surface"]}
-    crt_names: set[str] = set()
+def _fetch_crtsh(domain: str, transport) -> tuple[set[str], str]:
+    names: set[str] = set()
     detail = ""
     try:
         url = f"https://crt.sh/?q=%25.{quote(domain)}&output=json"
-        resp = transport.request("GET", url, {"Accept": "application/json"}, None, 20)
+        resp = transport.request("GET", url, {"Accept": "application/json"}, None, 10)
         if resp.status == 200 and resp.body.strip():
             data = json.loads(resp.body.decode("utf-8", "replace"))
             rows = data if isinstance(data, list) else []
@@ -105,31 +107,102 @@ def collect_surface(domain, transport, resolver, cache, max_names=30):
                 for part in raw.replace(",", "\n").splitlines():
                     host = part.strip().lower().rstrip(".").removeprefix("*.")
                     if in_scope(host, domain):
-                        crt_names.add(host)
+                        names.add(host)
         elif resp.status != 200:
             detail = f"Fonte de certificados respondeu {resp.status}. O domínio principal segue no DNS."
     except Exception:
         detail = "Fonte de certificados indisponível. O domínio principal segue no DNS."
-    names = [domain] + sorted(name for name in crt_names if name != domain)
+    return names, detail
+
+
+def _fetch_certspotter(domain: str, transport) -> set[str]:
+    names: set[str] = set()
+    try:
+        url = f"https://api.certspotter.com/v1/issuances?domain={quote(domain)}&include_subdomains=true&expand=dns_names"
+        resp = transport.request("GET", url, {"Accept": "application/json"}, None, 8)
+        if resp.status == 200 and resp.body.strip():
+            data = json.loads(resp.body.decode("utf-8", "replace"))
+            for row in data if isinstance(data, list) else []:
+                for raw in (row or {}).get("dns_names") or []:
+                    host = str(raw).strip().lower().rstrip(".").removeprefix("*.")
+                    if in_scope(host, domain):
+                        names.add(host)
+    except Exception:
+        pass
+    return names
+
+
+def _fetch_chaos(domain: str, transport, chaos_key: str) -> set[str]:
+    if not chaos_key:
+        return set()
+    names: set[str] = set()
+    try:
+        url = f"https://dns.projectdiscovery.io/dns/{quote(domain)}/subdomains"
+        resp = transport.request("GET", url, {"Authorization": chaos_key, "Accept": "application/json"}, None, 6)
+        if resp.status == 200 and resp.body.strip():
+            data = json.loads(resp.body.decode("utf-8", "replace"))
+            for sub in data.get("subdomains") or []:
+                host = f"{str(sub).strip().lower()}.{domain}".strip(".")
+                if in_scope(host, domain):
+                    names.add(host)
+    except Exception:
+        pass
+    return names
+
+
+def collect_surface(domain, transport, resolver, cache, max_names=30, chaos_key: str = ""):
+    hit = cache.get("surface")
+    if hit:
+        return hit["status"], {"attack_surface": hit["attack_surface"]}
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        f_crt = pool.submit(_fetch_crtsh, domain, transport)
+        f_cs = pool.submit(_fetch_certspotter, domain, transport)
+        f_ch = pool.submit(_fetch_chaos, domain, transport, chaos_key)
+        crt_names, detail = f_crt.result()
+        cs_names = f_cs.result()
+        ch_names = f_ch.result()
+
+    if cs_names or ch_names:
+        detail = ""
+
+    discovered = set(crt_names) | set(cs_names) | set(ch_names)
+    names = [domain] + sorted(name for name in discovered if name != domain)
     names = names[:max_names]
-    subs = []
-    ip_hosts: dict[str, list[str]] = {}
-    for host in names:
+
+    def resolve_host(host: str) -> tuple[str, list[str], list[str], list[str]]:
         addresses = []
         for kind in ("A", "AAAA"):
             found = _records(resolver, host, kind) or []
             addresses.extend(ip for ip in found if not skip_ip(ip))
+        cnames = [c.rstrip(".").lower() for c in (_records(resolver, host, "CNAME") or []) if c.strip()]
         sources = []
         if host == domain:
             sources.append("apex")
-        if host in crt_names:
-            sources.append("crt.sh")
-        subs.append({"host": host, "sources": sources, "ips": addresses})
+        if host in crt_names or host in cs_names:
+            sources.append("crt.sh" if host in crt_names else "ct")
+        if host in ch_names:
+            sources.append("passive")
+        return host, addresses, cnames, sources
+
+    resolved_rows = _map_ordered(resolve_host, names, max_workers=8)
+    subs = []
+    ip_hosts: dict[str, list[str]] = {}
+    cname_map: dict[str, list[str]] = {}
+    for host, addresses, cnames, sources in resolved_rows:
+        row = {"host": host, "sources": sources, "ips": addresses}
+        if cnames:
+            row["cnames"] = cnames
+            cname_map[host] = cnames
+        subs.append(row)
         for ip in addresses:
             ip_hosts.setdefault(ip, []).append(host)
+
+    dangling = detect_dangling_cnames(cname_map, resolver) if cname_map else []
     surface = {
         "subdomains": subs,
         "ips": [{"ip": ip, "hosts": hosts} for ip, hosts in sorted(ip_hosts.items())],
+        "dangling_cnames": dangling,
         "detail": detail,
     }
     cache.put("surface", {"status": "ok", "attack_surface": surface})
@@ -250,7 +323,7 @@ def _http_detail(status: int, body: bytes) -> str:
     return f"HTTP {status}"
 
 
-def collect_probe(domain, http_get):
+def collect_probe(domain, http_get, probes=None):
     last = {"url": f"https://{domain}/", "status_code": None, "detail": "GET simples não respondeu."}
     for url in (f"https://{domain}/", f"http://{domain}/"):
         try:
@@ -258,13 +331,23 @@ def collect_probe(domain, http_get):
         except Exception:
             continue
         if got.get("status_code"):
-            return "ok", {
-                "target_probe": {
-                    "url": url,
-                    "status_code": int(got["status_code"]),
-                    "detail": "GET simples no apex, sem crawling.",
-                }
-            }
+            wk_fn = getattr(probes, "well_known", None) if probes is not None else None
+            cert_fn = getattr(probes, "tls_cert_quick", None) if probes is not None else None
+            wk = {}
+            cert = {}
+            if callable(wk_fn):
+                try:
+                    wk = wk_fn(domain) or {}
+                except Exception:
+                    wk = {}
+            if callable(cert_fn) and url.startswith("https://"):
+                try:
+                    cert = cert_fn(domain, 443) or {}
+                except Exception:
+                    cert = {}
+            analyzed = analyze_apex_probe(url, got, cert_info=cert, well_known=wk)
+            analyzed["detail"] = "GET simples no apex, sem crawling."
+            return "ok", {"target_probe": analyzed}
     return "failed", {"target_probe": last}
 
 
@@ -296,18 +379,16 @@ def _dnsbl(ip: str, zone: str, resolver):
 
 def collect_reputation(domain, ips, resolver, transport, keys):
     spf_state, spf_rows = _txt(resolver, domain)
-    spf_present = any(row.lower().startswith("v=spf1") for row in spf_rows)
     dmarc_state, dmarc_rows = _txt(resolver, f"_dmarc.{domain}")
-    dmarc_present = any(row.lower().startswith("v=dmarc1") for row in dmarc_rows)
-    ds = _records(resolver, domain, "DS")
+    ds = _records(resolver, domain, "DS") or []
+    caa = _records(resolver, domain, "CAA") or []
+    mx = _records(resolver, domain, "MX") or []
+    email_and_saas = analyze_email_spoofability(spf_rows, dmarc_rows, mx, caa, ds)
     dnsbl_pairs = [(ip, zone) for ip in ips[:5] for zone in DNSBL_ZONES]
     dnsbl = _map_ordered(lambda pair: _dnsbl(pair[0], pair[1], resolver), dnsbl_pairs, max_workers=5)
     reputation = {
-        "email_dns": {
-            "spf": "present" if spf_present else "absent",
-            "dmarc": "present" if dmarc_present else "absent",
-            "dnssec": bool(ds),
-        },
+        "email_dns": email_and_saas["email_dns"],
+        "saas_footprint": email_and_saas["saas_footprint"],
         "dnsbl": dnsbl,
         "safe_browsing": _safe_browsing(transport, domain, keys.get("safe_browsing", "")),
         "urlhaus": _urlhaus(transport, domain, keys.get("urlhaus", "")),

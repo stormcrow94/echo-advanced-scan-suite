@@ -2,6 +2,25 @@
 
 Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [2026.12.2] - 2026-12-09 (branch `echo2.0`)
+
+### Adicionado
+- **Quick Mode (Fase A) turbinado mantendo janela < 1–2 min:**
+  - `crt.sh` (timeout reduzido para 10 s) em paralelo com **CertSpotter** e **ProjectDiscovery Chaos** opcional (`CHAOS_API_KEY`), mais resolução DoH paralela (`A`/`AAAA`/`CNAME`) com detecção automática de **CNAME órfão (Subdomain Takeover)** (`report/raiox/collect.py`, `report/raiox/live.py`).
+  - **Inspeção profunda no apex sem tráfego extra (`analyze_apex_probe`)**: nota de cabeçalhos HTTP (`A`–`F`), higiene de cookies (`Secure`/`HttpOnly`/`SameSite`), CORS permissivo, detecção de WAF/CDN, exposição de tecnologias, validade do certificado TLS e `security.txt` / caminhos sensíveis em `robots.txt` (`report/raiox/quick_intel.py`).
+  - **Priorização de CVEs (`report/raiox/cve_intel.py`)**: catálogo **CISA KEV** em cache local (24 h) + **FIRST EPSS** (probabilidade de exploração em 30 dias) em todas as fases do Raio-X.
+  - **Anti-spoofing de e-mail & SaaS Footprint passivo**: veredito real de spoofing (`SPF` + `DMARC p=none/reject` + `CAA`) e inventário automático de SaaS/terceiros a partir de registros `TXT`/`MX`/`SPF`.
+  - **Contexto de infraestrutura & inteligência de ameaças**: ASN/provedor via Team Cymru DNS, expiração RDAP na Fase A, menções em **ransomware.live**, indícios de infostealers (**Hudson Rock Cavalier** opcional) e suporte opcional a **Shodan Full API** (`SHODAN_API_KEY`).
+  - **Índice de Postura Externa (`exposure_score`, 0–100 / nota A–F)** + Top 5 riscos priorizados no JSON, HTML e PDF do Raio-X.
+- **Novos módulos e ferramentas open-source (`presales`, `standard`, `deep`):**
+  - `gitleaks` (`8.30.1`) varrendo localmente arquivos JS baixados no módulo `js` (zero tráfego extra ao alvo, com mascaramento automático de segredos).
+  - `alterx` (`0.1.0`) para permutação inteligente de subdomínios nos perfis `standard`/`deep`.
+  - `ssh-audit` (`3.9.0`) em hosts com porta 22 aberta (`ssh_audit`).
+  - `takeovers` (`report/takeovers.py`) para verificação de Subdomain Takeover (CNAME órfão + fingerprint HTTP).
+  - `cloud` (`report/cloud_buckets.py`) para descoberta leve de buckets públicos (AWS S3, GCP Storage, Azure Blob).
+  - `report/eol.py` para detecção automática de software em fim de vida útil (EOL) sobre tecnologias detectadas pelo `httpx`.
+  - `report/diff.py` para comparação incremental (`diff` / `scan_diff`) contra o último scan concluído do mesmo domínio.
+
 ## [2026.12.1] - 2026-12-07
 
 ### Alterado
