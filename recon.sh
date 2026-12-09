@@ -85,7 +85,7 @@ Relatório:
       --report-lang LANG     en | pt-BR | both  (padrão: pt-BR)
       --format FMT           pdf | json | both | none  (padrão: both)
       --raio-x FASE          auto | quick | initial | full | off  (padrão: auto)
-                             auto: quick→A, standard→B, deep→C, passive→off
+                             auto: quick→A, presales/standard→B, deep→C, passive→off
                              --report é atalho da mesma opção e não troca o --format
       --report-dir DIR       Onde gravar os relatórios (padrão: <scan>/report)
       --report-title TEXTO   Título personalizado
@@ -99,13 +99,13 @@ Outros:
 
 Módulos: ${ALL_MODULES[*]}
 Perfis:
-  quick     só handshake TLS e GET simples no apex, mais crt.sh, DNS, InternetDB,
-            DeHashed (contagem) e reputação. Sem crawling, portas, nuclei, nikto ou ZAP.
-            Meta de poucos minutos (padrão --max-minutes 5). Grava a fase A.
+  quick     só handshake TLS e GET simples no apex, mais CT paralelo, DNS DoH, InternetDB,
+            CISA KEV/EPSS, DeHashed (contagem), SaaS footprint, OSINT e score.
+            Sem crawling, portas, nuclei, nikto ou ZAP (padrão --max-minutes 5). Grava a fase A.
   passive   subdomains, dns, urls (fontes de terceiros + DNS; não toca HTTP do alvo)
-  presales  subdomains, dns, ports (portas críticas), web, tls, nuclei (sem urls/crawl/js).
-            Foco em ~3-4 min para pré-venda (padrão --max-minutes 10). Grava a fase B.
-  standard  + ports (top 100), web, tls, crawl, js, nuclei (templates não intrusivos).
+  presales  subdomains, dns, takeovers, ports (portas críticas), ssh_audit, cloud, web,
+            waf_origin, tls, nuclei (padrão --max-minutes 10). Grava a fase B.
+  standard  + ports (top 100), crawl, js (gitleaks + sourcemaps), github_leaks*, nuclei.
             Padrão do produto. Grava a fase B (relatório inicial).
   deep      + ports (top 1000), nuclei recommended (sem dos/fuzz/brute), nikto, zap*.
             Grava a fase C (export para o LUCID, sem chamar o LUCID).

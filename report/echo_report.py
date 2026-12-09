@@ -26,7 +26,7 @@ from i18n import t  # noqa: E402
 from viva_theme import font_file  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
-GENERATOR_VERSION = "2026.12.0"
+GENERATOR_VERSION = "2026.12.2"
 SEVERITIES = ["critical", "high", "medium", "low", "info", "unknown"]
 SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
 REPO_ROOT = Path(__file__).resolve().parent.parent

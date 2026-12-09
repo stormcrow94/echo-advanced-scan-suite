@@ -45,6 +45,10 @@
     "certificates": {"type": "array"},
     "ssl_diagnosis": {"type": "object"},
     "post_quantum": {"type": "object"},
+    "cve_intel": {"type": "object"},
+    "saas_footprint": {"type": "array"},
+    "scan_diff": {"type": "object"},
+    "exposure_score": {"type": "object"},
     "conclusion": {"type": "object"}
   },
   "definitions": {

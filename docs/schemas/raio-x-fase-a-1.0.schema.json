@@ -46,6 +46,10 @@
       }
     },
     "reputation": {"type": "object"},
+    "infra": {"type": "object"},
+    "threat_intel": {"type": "object"},
+    "cve_intel": {"type": "object"},
+    "exposure_score": {"type": "object"},
     "post_quantum": {"type": "object"},
     "conclusion": {"type": "object"}
   }
