@@ -9,6 +9,7 @@ import re
 import shutil
 import ssl
 import subprocess
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit
 
@@ -37,7 +38,7 @@ def _extract_title(html: str) -> str:
     return re.sub(r"\s+", " ", m.group(1)).strip().lower()[:120] if m else ""
 
 
-def _direct_ip_probe(ip: str, host: str, port: int = 443, timeout: float = 4.0) -> tuple[int | None, str]:
+def _direct_ip_probe(ip: str, host: str, port: int = 443, timeout: float = 2.5) -> tuple[int | None, str]:
     """Envia GET direto ao IP candidato com cabeçalho Host:<host> (sem seguir CDN)."""
     try:
         if port == 443:
@@ -124,29 +125,37 @@ def check_origin_bypass(
     if not cdn_hosts or not candidate_ips:
         return []
 
-    findings: list[dict] = []
-    seen_pairs: set[tuple[str, str]] = set()
-    for target in cdn_hosts[:5]:
+    pairs: list[tuple[dict, str]] = [(target, ip) for target in cdn_hosts[:5] for ip in candidate_ips]
+
+    def probe_pair(spec: tuple[dict, str]) -> dict | None:
+        target, ip = spec
         host = target["host"]
         expected_title = target["title"]
-        for ip in candidate_ips:
-            if (host, ip) in seen_pairs:
-                continue
-            status, direct_title = probe(ip, host, target["port"])
-            if status != 200:
-                continue
-            if expected_title and direct_title and expected_title[:20] != direct_title[:20]:
-                continue
-            seen_pairs.add((host, ip))
-            findings.append({
-                "host": host,
-                "cdn_name": target["cdn_name"],
-                "origin_ip": ip,
-                "port": target["port"],
-                "status_code": status,
-                "severity": "high",
-                "evidence": f"IP direto {ip}:{target['port']} respondeu HTTP {status} para Host: {host}",
-            })
+        status, direct_title = probe(ip, host, target["port"])
+        if status != 200:
+            return None
+        if expected_title and direct_title and expected_title[:20] != direct_title[:20]:
+            return None
+        return {
+            "host": host,
+            "cdn_name": target["cdn_name"],
+            "origin_ip": ip,
+            "port": target["port"],
+            "status_code": status,
+            "severity": "high",
+            "evidence": f"IP direto {ip}:{target['port']} respondeu HTTP {status} para Host: {host}",
+        }
+
+    with ThreadPoolExecutor(max_workers=min(12, len(pairs))) as pool:
+        raw_results = [res for res in pool.map(probe_pair, pairs) if res is not None]
+
+    findings: list[dict] = []
+    seen_pairs: set[tuple[str, str]] = set()
+    for row in raw_results:
+        pair = (row["host"], row["origin_ip"])
+        if pair not in seen_pairs:
+            seen_pairs.add(pair)
+            findings.append(row)
     return findings
 
 
@@ -160,7 +169,23 @@ def main(argv: list[str] | None = None) -> int:
     dns_rows = _read_jsonl(scan_dir / "hosts" / "dns.json")
 
     if not args.no_wafw00f and httpx_rows:
+        st_file = scan_dir / "status.json"
+        domain = ""
+        if st_file.is_file():
+            try:
+                domain = str(json.loads(st_file.read_text(encoding="utf-8")).get("domain") or "").lower()
+            except Exception:
+                domain = ""
         top_url = next(
+            (
+                str(r.get("url"))
+                for r in httpx_rows
+                if domain
+                and urlsplit(str(r.get("url") or "")).hostname == domain
+                and str(r.get("url") or "").startswith("https://")
+            ),
+            "",
+        ) or next(
             (str(r.get("url")) for r in httpx_rows if str(r.get("url") or "").startswith("https://")),
             str(httpx_rows[0].get("url") or ""),
         )
