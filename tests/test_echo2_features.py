@@ -17,6 +17,7 @@ from cloud_buckets import bucket_candidates, check_buckets  # noqa: E402
 from diff import compute_scan_diff  # noqa: E402
 from echo_report import build_model  # noqa: E402
 from eol import detect_eol_findings  # noqa: E402
+from origin_bypass import check_origin_bypass  # noqa: E402
 from raiox.cve_intel import enrich_cves  # noqa: E402
 from raiox.io import DomainCache  # noqa: E402
 from raiox.phases import Ctx, load_catalog, publisher_for, run_phase_a  # noqa: E402
@@ -273,6 +274,45 @@ class Echo2FeaturesTest(unittest.TestCase):
         scored = compute_exposure_score(phase_b_doc)
         self.assertEqual(scored["pillars"]["web_tls"], 65)
         self.assertEqual(scored["pillars"]["cve_exposure"], 90)
+
+    def test_origin_bypass_sourcemaps_and_trufflehog_parsers(self):
+        httpx_rows = [
+            {
+                "url": "https://example.com",
+                "status_code": 200,
+                "title": "Example Corp",
+                "cdn": True,
+                "cdn_name": "Cloudflare",
+                "a": ["104.21.1.1"],
+            }
+        ]
+        dns_rows = [{"host": "origin.example.com", "a": ["192.0.2.50"]}]
+        ob = check_origin_bypass(
+            httpx_rows,
+            dns_rows,
+            probe_fn=lambda ip, host, port: (200, "example corp") if ip == "192.0.2.50" else (403, ""),
+        )
+        self.assertEqual(len(ob), 1)
+        self.assertEqual(ob[0]["origin_ip"], "192.0.2.50")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            scan = Path(tmp) / "recon-example.com-2026-12-09-120000"
+            for sub in ("hosts", "vulns", "js", "tls", "urls"):
+                (scan / sub).mkdir(parents=True)
+            (scan / "status.json").write_text(json.dumps({
+                "id": scan.name, "domain": "example.com", "profile": "standard", "status": "completed", "modules": [],
+            }), encoding="utf-8")
+            (scan / "js" / "sourcemaps.txt").write_text("https://example.com/app.js.map\n", encoding="utf-8")
+            (scan / "vulns" / "origin_bypass.json").write_text(json.dumps(ob), encoding="utf-8")
+            (scan / "vulns" / "trufflehog.json").write_text(json.dumps([{
+                "detector": "GitHub", "verified": True, "repo": "acme/web", "file": ".env", "secret": "ghp_secret1234567890",
+            }]), encoding="utf-8")
+            model = build_model(scan, "en", None, None, None)
+            sources = {f["source"] for f in model["findings"]}
+            self.assertIn("sourcemaps", sources)
+            self.assertIn("origin_bypass", sources)
+            self.assertIn("github_leaks", sources)
+            self.assertNotIn("ghp_secret1234567890", json.dumps(model))
 
 
 if __name__ == "__main__":

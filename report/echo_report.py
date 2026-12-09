@@ -387,6 +387,115 @@ def cloud_bucket_findings(scan: Path, lang: str) -> list[dict]:
     return out
 
 
+def origin_bypass_findings(scan: Path, lang: str) -> list[dict]:
+    data = read_json(scan / "vulns" / "origin_bypass.json")
+    if not isinstance(data, list):
+        return []
+    out: list[dict] = []
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        host = str(row.get("host") or "")
+        ip = str(row.get("origin_ip") or "")
+        cdn = str(row.get("cdn_name") or "CDN/WAF")
+        out.append({
+            "id": "echo-waf-origin-bypass",
+            "source": "origin_bypass",
+            "severity": "high",
+            "name": (
+                f"Origin IP exposes site behind {cdn}"
+                if lang == "en"
+                else f"IP de origem exposto contornando {cdn}"
+            ),
+            "target": f"{host} ({ip})",
+            "description": (
+                f"Direct requests to {ip} with Host:{host} bypass {cdn} protection."
+                if lang == "en"
+                else f"Requisições diretas ao IP {ip} com Host:{host} respondem fora da camada {cdn}."
+            ),
+            "remediation": (
+                "Restrict origin firewall rules to allow traffic only from trusted CDN/WAF IP ranges."
+                if lang == "en"
+                else "Restringir o firewall da origem para aceitar tráfego apenas das faixas oficiais do CDN/WAF."
+            ),
+            "references": [],
+            "tags": ["waf", "cdn", "origin-bypass"],
+            "evidence": [str(row.get("evidence") or ip)],
+            "timestamp": None,
+        })
+    return out
+
+
+def sourcemap_findings(scan: Path, lang: str) -> list[dict]:
+    maps = read_lines(scan / "js" / "sourcemaps.txt")
+    if not maps:
+        return []
+    return [{
+        "id": "echo-js-sourcemap-exposed",
+        "source": "sourcemaps",
+        "severity": "medium",
+        "name": (
+            f"JavaScript sourcemaps exposed ({len(maps)})"
+            if lang == "en"
+            else f"Sourcemaps JavaScript expostos em produção ({len(maps)})"
+        ),
+        "target": maps[0],
+        "description": (
+            "Public .js.map files allow reconstructing original client-side source code."
+            if lang == "en"
+            else "Arquivos .js.map públicos permitem reconstruir o código-fonte original do frontend."
+        ),
+        "remediation": (
+            "Remove .js.map files from public production builds or restrict access."
+            if lang == "en"
+            else "Remover arquivos .js.map do ambiente público de produção ou restringir o acesso."
+        ),
+        "references": [],
+        "tags": ["javascript", "exposure"],
+        "evidence": maps[:10],
+        "timestamp": None,
+    }]
+
+
+def trufflehog_findings(scan: Path, lang: str) -> list[dict]:
+    data = read_json(scan / "vulns" / "trufflehog.json")
+    if not isinstance(data, list):
+        return []
+    out: list[dict] = []
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        det = str(row.get("detector") or "secret")
+        repo = str(row.get("repo") or "public-repo")
+        sec = _mask_secret(str(row.get("secret") or ""))
+        out.append({
+            "id": f"echo-repo-secret-{det.lower()}",
+            "source": "github_leaks",
+            "severity": "critical" if row.get("verified") else "high",
+            "name": (
+                f"Exposed credential in public repository ({det})"
+                if lang == "en"
+                else f"Credencial exposta em repositório público ({det})"
+            ),
+            "target": f"{repo}/{row.get('file') or ''}".rstrip("/"),
+            "description": (
+                f"Verified credential ({det}) found in public repository history."
+                if lang == "en"
+                else f"Credencial verificada ({det}) encontrada em repositório público."
+            ),
+            "remediation": (
+                "Revoke the credential immediately and purge secret history."
+                if lang == "en"
+                else "Revogar a credencial imediatamente e limpar o histórico do repositório."
+            ),
+            "references": [],
+            "tags": ["secrets", "repository"],
+            "evidence": [f"detector={det}", f"preview={sec}"] if sec else [f"detector={det}"],
+            "timestamp": None,
+        })
+    return out
+
+
 def tls_assets_and_findings(scan: Path, lang: str) -> tuple[list[dict], list[dict]]:
     assets, findings = [], []
     for r in read_jsonl(scan / "tls" / "tlsx.json"):
@@ -523,6 +632,9 @@ def build_model(scan: Path, lang: str, title: str | None, client: str | None,
         + takeover_findings(scan, lang)
         + ssh_audit_findings(scan, lang)
         + cloud_bucket_findings(scan, lang)
+        + origin_bypass_findings(scan, lang)
+        + sourcemap_findings(scan, lang)
+        + trufflehog_findings(scan, lang)
         + eol_findings
     )
     findings.sort(key=lambda f: (SEV_RANK.get(f["severity"], 9), f["name"], f["target"]))
@@ -566,7 +678,9 @@ def build_model(scan: Path, lang: str, title: str | None, client: str | None,
             "zap": sum(1 for f in findings if f["source"] == "zap"),
             "takeovers": sum(1 for f in findings if f["source"] == "takeovers"),
             "ssh_audit": len(read_json(scan / "vulns" / "ssh_audit.json") or []) if (scan / "vulns" / "ssh_audit.json").is_file() else 0,
-            "cloud": sum(1 for f in findings if f["source"] == "cloud")}),
+            "cloud": sum(1 for f in findings if f["source"] == "cloud"),
+            "waf_origin": sum(1 for f in findings if f["source"] == "origin_bypass"),
+            "github_leaks": sum(1 for f in findings if f["source"] == "github_leaks")}),
         "summary": {
             "subdomains": len(subs), "resolved_hosts": len(dns), "open_ports": len(ports),
             "web_services": len(web), "urls_historical": len(hist), "urls_crawled": len(crawl),

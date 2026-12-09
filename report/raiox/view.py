@@ -335,6 +335,23 @@ def apex_posture_rows(doc: dict) -> list[tuple[str, str]]:
     ]
 
 
+def scan_diff_rows(doc: dict) -> list[tuple[str, str]]:
+    """Resumo das mudanças em relação ao scan anterior para HTML/PDF."""
+    diff = doc.get("scan_diff") or {}
+    if not diff:
+        return []
+    rows = [
+        ("Scan anterior", str(diff.get("previous_scan_id") or "-")),
+        ("Novos subdomínios", str(len(diff.get("new_subdomains") or []))),
+        ("Subdomínios removidos", str(len(diff.get("removed_subdomains") or []))),
+        ("Novas portas abertas", str(len(diff.get("new_ports") or []))),
+        ("Novos serviços web", str(len(diff.get("new_web") or []))),
+        ("Novos achados", str(len(diff.get("new_findings") or []))),
+        ("Achados resolvidos", str(len(diff.get("resolved_findings") or []))),
+    ]
+    return rows
+
+
 def threat_intel_rows(doc: dict) -> list[tuple[str, str, str]]:
     """Linhas (sinal, estado, detalhe) para ameaças externas (ransomware/stealers/ativos)."""
     ti = doc.get("threat_intel") or {}

@@ -19,7 +19,10 @@ Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Change
   - `takeovers` (`report/takeovers.py`) para verificação de Subdomain Takeover (CNAME órfão + fingerprint HTTP).
   - `cloud` (`report/cloud_buckets.py`) para descoberta leve de buckets públicos (AWS S3, GCP Storage, Azure Blob).
   - `report/eol.py` para detecção automática de software em fim de vida útil (EOL) sobre tecnologias detectadas pelo `httpx`.
-  - `report/diff.py` para comparação incremental (`diff` / `scan_diff`) contra o último scan concluído do mesmo domínio.
+  - `report/diff.py` para comparação incremental (`diff` / `scan_diff`) contra o último scan concluído do mesmo domínio (com exibição nos relatórios HTML e PDF das Fases B/C).
+  - `waf_origin` (`wafw00f` `2.4.2` + `report/origin_bypass.py`) para detecção de WAF e bypass de origem via IPs não-CDN expostos.
+  - Verificação de exposição de sourcemaps `.js.map` no módulo `js`.
+  - `github_leaks` (`trufflehog` `3.100.1`, opcional via `GITHUB_ORG`) para segredos verificados em repositórios públicos.
 
 ## [2026.12.1] - 2026-12-07
 

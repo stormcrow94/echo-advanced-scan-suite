@@ -16,6 +16,7 @@ from raiox.view import (
     phase_label,
     pq_label,
     pqc_rows,
+    scan_diff_rows,
     sev_label,
     source_label,
     threat_intel_rows,
@@ -280,6 +281,10 @@ def _email_headers_lookalikes_section(doc: dict, phase: str) -> str:
         parts.append(_table(["Domínio", "DNS A", "Técnica"], lk_rows, lk_empty))
         if len(lk_domains) > 12:
             parts.append(f'<p class="muted">+{len(lk_domains) - 12} domínio(s) parecido(s) no JSON completo.</p>')
+        diff_rows = [[_e(k), f"<strong>{_e(v)}</strong>"] for k, v in scan_diff_rows(doc)]
+        if diff_rows:
+            parts.append("<h3>Evolução desde o Scan Anterior</h3>")
+            parts.append(_table(["Indicador", "Contagem / Referência"], diff_rows))
     return "\n".join(parts)
 
 

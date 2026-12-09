@@ -61,10 +61,12 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 | `ssh_audit` | [ssh-audit](https://github.com/jtesta/ssh-audit) | Audits exposed SSH services (port 22) for weak KEX/ciphers/MACs and known CVEs | Yes |
 | `cloud` | `report/cloud_buckets.py` | Discovers publicly listable cloud storage buckets (AWS S3, GCP Storage, Azure Blob) | Cloud APIs |
 | `web` | [httpx](https://github.com/projectdiscovery/httpx) | Live web services, status, title, server, technologies, CDN (+ EOL lifecycle checks in reports) | Yes |
+| `waf_origin` | [wafw00f](https://github.com/EnableSecurity/wafw00f) + `report/origin_bypass.py` | Identifies WAF vendors and verifies whether non-CDN IPs expose the origin behind CDN/WAF | Yes |
 | `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificates: expired, self-signed, hostname mismatch, untrusted, legacy TLS, negotiated cipher | Yes |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | Historical URLs (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | No |
 | `crawl` | [katana](https://github.com/projectdiscovery/katana) | Crawls live sites (depth 3, robots/sitemap, JS parsing, time-boxed) | Yes |
-| `js` | httpx + curl + [gitleaks](https://github.com/gitleaks/gitleaks) | Finds live JavaScript files, extracts endpoints/URLs, and scans downloaded JS locally for leaked secrets | Yes (JS fetch) |
+| `js` | httpx + curl + [gitleaks](https://github.com/gitleaks/gitleaks) | Finds live JavaScript files, extracts endpoints/URLs, checks `.js.map` sourcemaps, and scans downloaded JS locally for leaked secrets | Yes (JS fetch) |
+| `github_leaks` | [trufflehog](https://github.com/trufflesecurity/trufflehog) | Scans public GitHub repositories for verified secrets when `GITHUB_ORG` is configured | No |
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Misconfiguration, exposure, panels, takeovers, SSL and DNS templates (low+); deep adds the `recommended` profile and info | Yes |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Web server checks (deep only, DoS tuning excluded, time-boxed) | Yes |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Passive baseline scan (deep + `--zap`, needs `zap-baseline.py`) | Yes |
@@ -76,7 +78,7 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
 |---|---|---|
 | `quick` | TLS handshake and one GET on the apex, plus crt.sh (up to 30 names), DNS, InternetDB and a DeHashed count. No crawl, port scan, Nuclei, Nikto or ZAP | Instant pre-sales triage / quick Raio-X (~15–40 s, Phase A); `--max-minutes` defaults to 5 |
 | `passive` | subdomains, dns, urls | OSINT only; no HTTP traffic to the target |
-| `presales` | subdomains, dns, takeovers, ports (11 critical ports), ssh_audit, cloud, web, tls, nuclei | Fast full pre-sales scan (~6–11 min cold cache): `--max-minutes` 10, Nuclei 5m, writes Phase B |
+| `presales` | subdomains, dns, takeovers, ports (11 critical ports), ssh_audit, cloud, web, waf_origin, tls, nuclei | Fast full pre-sales scan (~6–11 min cold cache): `--max-minutes` 10, Nuclei 5m, writes Phase B |
 | `standard` *(default)* | + ports (top 100), web, tls, crawl, js, nuclei (non-intrusive) | Regular external exposure review (~20–30 min) |
 | `deep` | + ports (top 1000), nuclei `recommended` profile (CVEs), nikto, zap\* | Authorized assessments with a maintenance window |
 

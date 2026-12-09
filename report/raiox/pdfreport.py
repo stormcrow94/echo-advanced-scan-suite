@@ -17,6 +17,7 @@ from raiox.view import (
     phase_label,
     pq_label,
     pqc_rows,
+    scan_diff_rows,
     sev_label,
     source_label,
     threat_intel_rows,
@@ -479,6 +480,11 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
             story.append(tbl(["Domínio", "DNS A", "Técnica"], rows, [56 * mm, 64 * mm, cw - 120 * mm]))
             if len(lk_domains) > 10:
                 story.append(P(f"+{len(lk_domains) - 10} domínio(s) parecido(s) no JSON completo.", small))
+        diff_rows = scan_diff_rows(doc)
+        if diff_rows:
+            story.append(P("Evolução desde o Scan Anterior", h2))
+            d_rows = [[P(_e(k), cell), P(_e(v), cell)] for k, v in diff_rows]
+            story.append(tbl(["Indicador", "Resultado"], d_rows, [68 * mm, cw - 68 * mm]))
 
     # Metodologia, Próximos Passos & Contato VIVA
     conclusion = doc.get("conclusion") or {}

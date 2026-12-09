@@ -118,17 +118,17 @@ USAGE
 }
 
 # === MÓDULOS E PERFIS ===
-ALL_MODULES=(raiox subdomains dns takeovers ports ssh_audit cloud web tls urls crawl js nuclei nikto zap)
+ALL_MODULES=(raiox subdomains dns takeovers ports ssh_audit cloud web waf_origin tls urls crawl js github_leaks nuclei nikto zap)
 # shellcheck disable=SC2034  # lidas via expansão indireta ${!profile_var}
 PROFILE_quick="raiox"
 # shellcheck disable=SC2034
 PROFILE_passive="subdomains dns urls"
 # shellcheck disable=SC2034
-PROFILE_presales="subdomains dns takeovers ports ssh_audit cloud web tls nuclei"
+PROFILE_presales="subdomains dns takeovers ports ssh_audit cloud web waf_origin tls nuclei"
 # shellcheck disable=SC2034
-PROFILE_standard="subdomains dns takeovers ports ssh_audit cloud web tls urls crawl js nuclei"
+PROFILE_standard="subdomains dns takeovers ports ssh_audit cloud web waf_origin tls urls crawl js github_leaks nuclei"
 # shellcheck disable=SC2034
-PROFILE_deep="subdomains dns takeovers ports ssh_audit cloud web tls urls crawl js nuclei nikto zap"
+PROFILE_deep="subdomains dns takeovers ports ssh_audit cloud web waf_origin tls urls crawl js github_leaks nuclei nikto zap"
 
 # === DEFAULTS (podem vir do ambiente) ===
 DOMAIN=""
@@ -216,8 +216,9 @@ fi
 # ferramenta -> módulos que dependem dela
 declare -A TOOL_FOR=(
     [subfinder]="subdomains" [findomain]="subdomains" [alterx]="subdomains" [dnsx]="dns" [naabu]="ports"
-    [httpx]="web js" [tlsx]="tls" [waymore]="urls" [katana]="crawl js" [gitleaks]="js" [nuclei]="nuclei"
-    [nikto]="nikto" [ssh-audit]="ssh_audit" [jq]="core" [curl]="core" [python3]="report"
+    [httpx]="web js" [wafw00f]="waf_origin" [tlsx]="tls" [waymore]="urls" [katana]="crawl js"
+    [gitleaks]="js" [trufflehog]="github_leaks" [nuclei]="nuclei" [nikto]="nikto"
+    [ssh-audit]="ssh_audit" [jq]="core" [curl]="core" [python3]="report"
 )
 
 # O binário "httpx" pode ser o cliente Python homônimo (pip install httpx).
@@ -235,7 +236,7 @@ tool_ok() {
 check_deps() {
     local missing=0 t
     section "Verificação de dependências"
-    for t in jq curl python3 subfinder findomain alterx dnsx naabu httpx tlsx waymore katana gitleaks nuclei nikto ssh-audit; do
+    for t in jq curl python3 subfinder findomain alterx dnsx naabu httpx wafw00f tlsx waymore katana gitleaks trufflehog nuclei nikto ssh-audit; do
         if tool_ok "$t"; then
             ok "$(printf '%-10s' "$t") -> $(command -v "$t")"
         else
@@ -656,6 +657,26 @@ if should_run web httpx; then
     elif [[ "$n" -gt 0 ]]; then mod_end web ok "$n URLs web ativas"; else mod_end web empty "nenhum servidor web ativo"; fi
 fi
 
+# 4b) WAF e Bypass de Origem (wafw00f + comparação direta de IP)
+if enabled waf_origin; then
+    if ! command -v python3 >/dev/null 2>&1; then
+        skip_mod waf_origin "python3 ausente"
+    elif [[ ! -s "$OUT/hosts/httpx.json" ]]; then
+        mod_begin "WAF & Bypass de Origem"
+        mod_end waf_origin empty "nenhum serviço web para verificar"
+    elif ! budget_left; then
+        skip_mod waf_origin "orçamento de tempo (${MAX_SCAN_MINUTES} min) esgotado"
+    else
+        mod_begin "WAF & Bypass de Origem"
+        ob_n=$(python3 "${SCRIPT_DIR}/report/origin_bypass.py" --scan-dir "$OUT" 2>>"$OUT/vulns/origin_bypass.err" || echo 0)
+        if [[ "${ob_n:-0}" -gt 0 ]]; then
+            mod_end waf_origin ok "${ob_n} IP(s) de origem exposto(s)"
+        else
+            mod_end waf_origin empty "nenhum bypass de origem detectado"
+        fi
+    fi
+fi
+
 # 5) TLS (tlsx): certificados expirados, autoassinados, nome divergente
 if should_run tls tlsx; then
     mod_begin "Certificados TLS (tlsx)"
@@ -773,8 +794,63 @@ dst.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
             rm -f "$OUT/vulns/gitleaks.raw.json"
         fi
         rm -rf "$OUT/js/files"
+        : > "$OUT/js/sourcemaps.txt"
+        while IFS= read -r jsurl; do
+            base_js="${jsurl%%\?*}"
+            [[ "$base_js" == *.js ]] || continue
+            map_url="${base_js}.map"
+            if curl -fsSL -m 5 --max-filesize 65536 -A "Mozilla/5.0 (ECHO-scan)" "$map_url" 2>/dev/null | grep -qE '"sources"|"mappings"'; then
+                printf '%s\n' "$map_url" >> "$OUT/js/sourcemaps.txt"
+            fi
+        done < <(head -n 25 "$OUT/js/js_urls.txt")
     fi
     mod_end js ok "$(count "$OUT/js/js_urls.txt") arquivos JS, $(count "$OUT/js/endpoints.txt") endpoints"
+fi
+
+# 8b) Code Leaks em GitHub Público (trufflehog, opcional via GITHUB_ORG)
+if enabled github_leaks; then
+    if [[ -z "${GITHUB_ORG:-}" ]]; then
+        skip_mod github_leaks "GITHUB_ORG não configurado"
+    elif ! tool_ok trufflehog; then
+        skip_mod github_leaks "ferramenta ausente: trufflehog"
+    elif ! budget_left; then
+        skip_mod github_leaks "orçamento de tempo (${MAX_SCAN_MINUTES} min) esgotado"
+    else
+        mod_begin "Segredos em Repositórios Públicos"
+        th_raw="$OUT/vulns/trufflehog.raw.jsonl"
+        timeout 90 trufflehog github --org="$GITHUB_ORG" --only-verified --json --no-update > "$th_raw" 2>>"$OUT/vulns/trufflehog.err" || true
+        if [[ -s "$th_raw" ]] && command -v python3 >/dev/null 2>&1; then
+            python3 -c '
+import json, pathlib, sys
+src, dst = pathlib.Path(sys.argv[1]), pathlib.Path(sys.argv[2])
+out = []
+for line in src.read_text(encoding="utf-8", errors="replace").splitlines():
+    if not line.strip():
+        continue
+    try:
+        row = json.loads(line)
+    except json.JSONDecodeError:
+        continue
+    raw = str(row.get("Raw") or "")
+    masked = (raw[:3] + "*" * min(12, max(4, len(raw) - 6)) + raw[-3:]) if len(raw) > 8 else "*" * len(raw)
+    meta = ((row.get("SourceMetadata") or {}).get("Data") or {}).get("Github") or {}
+    out.append({
+        "detector": row.get("DetectorName", ""),
+        "verified": bool(row.get("Verified")),
+        "repo": meta.get("repository", ""),
+        "file": meta.get("file", ""),
+        "secret": masked,
+    })
+dst.write_text(json.dumps(out, indent=2) + "\n", encoding="utf-8")
+' "$th_raw" "$OUT/vulns/trufflehog.json"
+            rm -f "$th_raw"
+            th_n=$(jq 'length' "$OUT/vulns/trufflehog.json" 2>/dev/null || echo 0)
+            mod_end github_leaks ok "${th_n} segredo(s) verificados"
+        else
+            rm -f "$th_raw"
+            mod_end github_leaks empty "nenhum segredo verificado encontrado"
+        fi
+    fi
 fi
 
 # 9) Nuclei
