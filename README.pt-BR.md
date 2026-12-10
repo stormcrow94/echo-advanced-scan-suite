@@ -242,8 +242,7 @@ curl -s "$API/api/scans/recon-example.com-2026-11-25-120000" -H "Authorization: 
 curl -s -o relatorio.pdf "$API/api/scans/recon-example.com-2026-11-25-120000/report?format=pdf&lang=pt-BR" -H "Authorization: Bearer $TOKEN"
 ```
 
-Configuração da API: `ECHO_API_TOKEN` (fortemente recomendado; sem ele a API fica sem autenticação e registra um
-aviso), `ECHO_API_ADDR` (padrão `:8080`), `PORT`, `ECHO_MAX_CONCURRENT` (padrão 2; acima disso retorna `429`),
+Configuração da API: `ECHO_API_TOKEN` (obrigatório — a API se recusa a iniciar sem ele; envie via `Authorization: Bearer <token>` ou `X-API-Key: <token>`), `ECHO_API_ADDR` (padrão `:8080`), `PORT`, `ECHO_MAX_CONCURRENT` (padrão 2; acima disso retorna `429`),
 `OUTPUT_DIR`. Erros vêm em JSON: `{"error":"…"}`. Nunca exponha a API na internet sem token e TLS (proxy reverso).
 
 ## Estrutura de saída

@@ -3,7 +3,7 @@
 // Environment:
 //
 //	ECHO_API_ADDR        listen address (default ":" + PORT, PORT default 8080)
-//	ECHO_API_TOKEN       when set, every /api request needs "Authorization: Bearer <token>"
+//	ECHO_API_TOKEN       required API key; /api/scans* requires "Authorization: Bearer <token>" or "X-API-Key: <token>"
 //	ECHO_MAX_CONCURRENT  max scans running at once (default 2)
 //	OUTPUT_DIR           scan output root (default /app/output)
 //	ECHO_RECON_SCRIPT    path to recon.sh (default /app/recon.sh)
@@ -139,31 +139,40 @@ type js struct {
 	URLs      []string `json:"urls,omitempty"`
 }
 
-func main() {
+func loadConfig() (config, error) {
 	port := getEnv("PORT", "8080")
 	maxc, err := strconv.Atoi(getEnv("ECHO_MAX_CONCURRENT", "2"))
 	if err != nil || maxc < 1 {
 		maxc = 2
 	}
+	token := strings.TrimSpace(os.Getenv("ECHO_API_TOKEN"))
+	if token == "" {
+		return config{}, errors.New("ECHO_API_TOKEN is required; refusing to start unauthenticated API")
+	}
 	cfg := config{
 		Addr:          getEnv("ECHO_API_ADDR", ":"+port),
 		OutputDir:     getEnv("OUTPUT_DIR", getEnv("ECHO_OUTPUT_DIR", "/app/output")),
-		Token:         os.Getenv("ECHO_API_TOKEN"),
+		Token:         token,
 		MaxConcurrent: maxc,
 		ReconScript:   getEnv("ECHO_RECON_SCRIPT", "/app/recon.sh"),
 	}
 	absOut, absErr := filepath.Abs(cfg.OutputDir)
 	if absErr != nil {
-		log.Fatalf("output dir: %v", absErr)
+		return config{}, fmt.Errorf("output dir: %w", absErr)
 	}
 	cfg.OutputDir = absOut
+	return cfg, nil
+}
+
+func main() {
+	cfg, err := loadConfig()
+	if err != nil {
+		log.Fatalf("%v", err)
+	}
 	if err := os.MkdirAll(cfg.OutputDir, 0o755); err != nil {
 		log.Fatalf("output dir: %v", err)
 	}
 	s := &server{cfg: cfg, running: map[string]*exec.Cmd{}}
-	if cfg.Token == "" {
-		log.Printf("WARNING: ECHO_API_TOKEN is not set - the API is UNAUTHENTICATED. Anyone who can reach %s can start scans.", cfg.Addr)
-	}
 	srv := &http.Server{
 		Addr:              cfg.Addr,
 		Handler:           s.routes(),
@@ -190,12 +199,17 @@ func (s *server) routes() http.Handler {
 
 func (s *server) auth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.Token != "" {
-			got := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-			if subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) != 1 {
-				writeErr(w, http.StatusUnauthorized, "unauthorized")
-				return
-			}
+		if s.cfg.Token == "" {
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
+		}
+		got, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+		if !ok {
+			got = r.Header.Get("X-API-Key")
+		}
+		if got == "" || subtle.ConstantTimeCompare([]byte(got), []byte(s.cfg.Token)) != 1 {
+			writeErr(w, http.StatusUnauthorized, "unauthorized")
+			return
 		}
 		next(w, r)
 	}
