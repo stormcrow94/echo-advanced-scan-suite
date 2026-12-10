@@ -125,16 +125,51 @@ install_dnstwist() {
     fi
 }
 
+install_ssh_audit() {
+    local venv="${OPT}/venv"
+    log "  ssh-audit ${SSH_AUDIT_VERSION} (opcional)"
+    if [[ ! -x "${venv}/bin/pip" ]]; then
+        python3 -c "import venv" >/dev/null 2>&1 || { log "python3-venv ausente; ssh-audit fica de fora"; return 0; }
+        $SUDO python3 -m venv "$venv" || { log "venv não criado; ssh-audit fica de fora"; return 0; }
+    fi
+    if $SUDO "${venv}/bin/pip" install --quiet "ssh-audit==${SSH_AUDIT_VERSION}"; then
+        $SUDO chmod -R a+rX "$venv"
+        $SUDO ln -sfn "${venv}/bin/ssh-audit" "${BIN}/ssh-audit" || true
+    else
+        log "ssh-audit opcional não instalado"
+    fi
+}
+
+install_wafw00f() {
+    local venv="${OPT}/venv"
+    log "  wafw00f ${WAFW00F_VERSION} (opcional)"
+    if [[ ! -x "${venv}/bin/pip" ]]; then
+        python3 -c "import venv" >/dev/null 2>&1 || { log "python3-venv ausente; wafw00f fica de fora"; return 0; }
+        $SUDO python3 -m venv "$venv" || { log "venv não criado; wafw00f fica de fora"; return 0; }
+    fi
+    if $SUDO "${venv}/bin/pip" install --quiet "wafw00f==${WAFW00F_VERSION}"; then
+        $SUDO chmod -R a+rX "$venv"
+        $SUDO ln -sfn "${venv}/bin/wafw00f" "${BIN}/wafw00f" || true
+    else
+        log "wafw00f opcional não instalado"
+    fi
+}
+
 install_tools() {
     $SUDO mkdir -p "$BIN" "$OPT"
     log "Ferramentas ProjectDiscovery / waymore / findomain (${ARCH})"
     local t v
-    for t in subfinder dnsx naabu httpx tlsx katana nuclei; do
+    for t in subfinder dnsx naabu httpx tlsx katana nuclei alterx; do
         v="$(echo "$t" | tr '[:lower:]' '[:upper:]')_VERSION"; v="${!v}"
         gh_zip "projectdiscovery/${t}" "v${v}" "${t}_${v}_linux_${ARCH}.zip" "$t"
     done
+    local gl_arch="x64"; [[ "$ARCH" == "arm64" ]] && gl_arch="arm64"
+    gh_zip "gitleaks/gitleaks" "v${GITLEAKS_VERSION}" "gitleaks_${GITLEAKS_VERSION}_linux_${gl_arch}.tar.gz" gitleaks
+    gh_zip "trufflesecurity/trufflehog" "v${TRUFFLEHOG_VERSION}" "trufflehog_${TRUFFLEHOG_VERSION}_linux_${ARCH}.tar.gz" trufflehog
     install_waymore
     install_dnstwist
+    install_ssh_audit
+    install_wafw00f
     local fd_asset="findomain-linux.zip"; [[ "$ARCH" == "arm64" ]] && fd_asset="findomain-aarch64.zip"
     gh_zip Findomain/Findomain "${FINDOMAIN_VERSION}" "$fd_asset" findomain
 

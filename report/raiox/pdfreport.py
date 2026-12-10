@@ -8,6 +8,7 @@ from xml.sax.saxutils import escape
 from viva_theme import BLUE, MAGENTA, NAVY, VIOLET, font_file
 
 from raiox.view import (
+    apex_posture_rows,
     app_title_label,
     build_kpis,
     clean_report_text,
@@ -16,8 +17,10 @@ from raiox.view import (
     phase_label,
     pq_label,
     pqc_rows,
+    scan_diff_rows,
     sev_label,
     source_label,
+    threat_intel_rows,
     triage_counts,
 )
 
@@ -190,6 +193,19 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
         ]))
         story += [kt, Spacer(1, 2.5 * mm)]
 
+    exp = doc.get("exposure_score") or {}
+    if exp and exp.get("score") is not None:
+        story += [
+            callout(
+                f"<b>Índice de Postura Externa:</b> {exp.get('score')}/100 (Nota <b>{_e(exp.get('grade'))}</b> · "
+                f"risco {_e(exp.get('risk_level'))})"
+            ),
+            Spacer(1, 2 * mm),
+        ]
+        for risk in (exp.get("top_risks") or [])[:3]:
+            story.append(P(f"• [{_e(sev_label(risk.get('severity')))}] {_e(risk.get('title'))}", small))
+        story.append(Spacer(1, 2 * mm))
+
     # Superfície e Aplicações / InternetDB
     story.append(P("Superfície de Ataque & Exposição", h1))
     surf = doc.get("attack_surface") or {}
@@ -216,6 +232,30 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
                 for r in idb[:12]
             ]
             story.append(tbl(["IP", "Status", "Portas", "CVEs", "Hostnames"], rows, [34 * mm, 18 * mm, 32 * mm, 52 * mm, cw - 136 * mm]))
+        apex_rows = apex_posture_rows(doc)
+        if apex_rows:
+            story.append(P("Postura Web & Cabeçalhos (Domínio Principal)", h2))
+            story.append(tbl(["Controle", "Resultado"], [[P(_e(k), cell), P(_e(v), cell)] for k, v in apex_rows], [48 * mm, cw - 48 * mm]))
+        dangling = surf.get("dangling_cnames") or []
+        if dangling:
+            story.append(P("Subdomínios com CNAME Órfão (Risco de Takeover)", h2))
+            d_rows = [
+                [P(_e(d.get("host")), cell_mono), P(_e(d.get("cname")), cell_mono), P(_e(d.get("provider")), cell)]
+                for d in dangling[:10]
+            ]
+            story.append(tbl(["Subdomínio", "Alvo CNAME", "Provedor"], d_rows, [56 * mm, 68 * mm, cw - 124 * mm]))
+        cve_items = (doc.get("cve_intel") or {}).get("items") or []
+        if cve_items:
+            story.append(P("Priorização de CVEs (Exploração Ativa)", h2))
+            c_rows = [
+                [
+                    P(_e(c.get("cve")), cell_mono),
+                    P("SIM" if c.get("kev") else "Não", cell),
+                    P(f"{round((c.get('epss') or 0) * 100, 2)}%" if c.get("epss") is not None else "-", cell),
+                ]
+                for c in cve_items[:12]
+            ]
+            story.append(tbl(["CVE", "Exploração Ativa", "Prob. 30d"], c_rows, [50 * mm, 44 * mm, cw - 94 * mm]))
     else:
         apps = doc.get("applications") or []
         if apps:
@@ -401,6 +441,16 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
     if ep:
         rows = [[P(_e(k), cell), P(_e(st), cell), P(_e(dt), cell)] for k, st, dt in ep]
         story.append(tbl(["Controle", "Status", "Detalhe"], rows, [42 * mm, 24 * mm, cw - 66 * mm]))
+    saas = (doc.get("reputation") or {}).get("saas_footprint") or doc.get("saas_footprint") or []
+    if saas:
+        story.append(P("Ecossistema SaaS & Terceiros Detectados (Passivo)", h2))
+        s_rows = [[P(_e(s.get("name")), cell), P(_e(s.get("category")), cell), P(_e(s.get("evidence")), cell)] for s in saas[:12]]
+        story.append(tbl(["Serviço", "Categoria", "Evidência"], s_rows, [60 * mm, 54 * mm, cw - 114 * mm]))
+    ti_rows = threat_intel_rows(doc)
+    if ti_rows:
+        story.append(P("Monitoramento de Ameaças & Vazamentos", h2))
+        t_rows = [[P(_e(k), cell), P(_e(st), cell), P(_e(dt), cell)] for k, st, dt in ti_rows]
+        story.append(tbl(["Sinal", "Resultado", "Detalhe"], t_rows, [48 * mm, 34 * mm, cw - 82 * mm]))
     if phase in ("b", "c"):
         headers = doc.get("http_headers") or []
         if headers:
@@ -430,6 +480,11 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
             story.append(tbl(["Domínio", "DNS A", "Técnica"], rows, [56 * mm, 64 * mm, cw - 120 * mm]))
             if len(lk_domains) > 10:
                 story.append(P(f"+{len(lk_domains) - 10} domínio(s) parecido(s) no JSON completo.", small))
+        diff_rows = scan_diff_rows(doc)
+        if diff_rows:
+            story.append(P("Evolução desde o Scan Anterior", h2))
+            d_rows = [[P(_e(k), cell), P(_e(v), cell)] for k, v in diff_rows]
+            story.append(tbl(["Indicador", "Resultado"], d_rows, [68 * mm, cw - 68 * mm]))
 
     # Metodologia, Próximos Passos & Contato VIVA
     conclusion = doc.get("conclusion") or {}

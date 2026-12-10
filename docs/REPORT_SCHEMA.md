@@ -11,7 +11,7 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
 {
   "schema": "echo-report",
   "schema_version": "1.0",
-  "generator": { "name": "ECHO Advanced Scan Suite", "version": "2026.12.0" },
+  "generator": { "name": "ECHO Advanced Scan Suite", "version": "2026.12.2" },
   "language": "en",                       // "en" | "pt-BR"
   "report": {
     "title": "Reconnaissance & Exposure Assessment",
@@ -46,8 +46,8 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
   },
   "findings": [
     {
-      "id": "git-config",                 // nuclei template id, "nikto-<id>", "zap-<pluginid>" or "echo-tls-*"
-      "source": "nuclei",                 // nuclei | nikto | zap | tlsx
+      "id": "git-config",                 // nuclei template id, "nikto-<id>", "zap-<pluginid>" or "echo-*"
+      "source": "nuclei",                 // nuclei | nikto | zap | tlsx | gitleaks | takeovers | ssh_audit | cloud | origin_bypass | sourcemaps | github_leaks | eol
       "severity": "medium",               // critical | high | medium | low | info | unknown
       "name": "Git Configuration - Detect",
       "target": "https://staging.example.com/.git/config",
@@ -71,7 +71,14 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
                 "expired": false, "self_signed": false, "mismatched": false, "untrusted": false, "flags": [] }]
   },
   "urls": { "historical": ["…"], "crawled": ["…"] },
-  "javascript": { "files": ["…"], "endpoints": ["/api/v1/users"] }
+  "javascript": { "files": ["…"], "endpoints": ["/api/v1/users"] },
+  "diff": {
+    "previous_scan_id": "recon-example.com-2026-11-18-120000",
+    "previous_finished_at": "2026-11-18T12:20:00-03:00",
+    "new_subdomains": [], "removed_subdomains": [],
+    "new_ports": [], "removed_ports": [],
+    "new_web": [], "new_findings": [], "resolved_findings": []
+  }                                       // null when no prior completed scan matches
 }
 ```
 

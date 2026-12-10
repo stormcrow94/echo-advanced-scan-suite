@@ -35,13 +35,13 @@ Entre o `quick` (segundos/poucos minutos, só passivo + apex) e o `standard` com
 
 | Critério | `quick` (Fase A) | `presales` (Fase B) |
 |---|---|---|
-| **Tempo típico (cache frio)** | **~15–40 s** (`--max-minutes` 5) | **~6–11 min** (`--max-minutes` 10) |
-| **Descoberta de subdomínios** | Apenas `crt.sh` (teto `crt_max = 30`), sem `subfinder`/`findomain` | Paralelo: `subfinder` + `findomain` + `crt.sh` (sem teto artificial) |
-| **Resolução DNS e ativos vivos** | DoH nos até 30 nomes do `crt.sh` (inclui nomes históricos sem IP no JSON) | `dnsx` valida toda a lista e separa **Subdomínios totais** vs. **Hosts resolvidos** |
-| **Portas e serviços web** | Passivo via Shodan InternetDB (só nos IPs do apex/amostra) | Varredura ativa nas 11 portas críticas (`naabu`) + sondagem web (`httpx`) e ordenação `2xx`→`401/403`→redirects `https://` |
-| **Diagnóstico TLS e nota** | Handshake TLS + PQC apenas no apex | `tlsx` em todos os endpoints HTTPS (`certificates[]`) + nota `ssl_diagnosis.assessment` (`A+` a `F`/`T`) + PQC multi-host |
-| **Vulnerabilidades** | Sem Nuclei (exibe chamada comercial na Fase A) | Nuclei (low+, até 5 min) + prévia de 3 achados (`+N achados ocultos`) |
-| **E-mail, cabeçalhos e lookalikes** | Resumo passivo de SPF/DMARC/DNSSEC + DNSBL | Completo: SPF (10 lookups), DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, CAA, STARTTLS, RDAP, headers HTTP e `dnstwist` |
+| **Tempo típico (cache frio)** | **~15–25 s** (`--max-minutes` 5) | **~6–11 min** (`--max-minutes` 10) |
+| **Descoberta de subdomínios** | Paralelo: `crt.sh` (10 s) + CertSpotter + Chaos opcional (teto `crt_max = 30`), sem `subfinder`/`findomain` | Paralelo: `subfinder` + `findomain` + `crt.sh` (sem teto artificial) |
+| **Resolução DNS e ativos vivos** | DoH paralelo (`A`/`AAAA`/`CNAME`) nos até 30 nomes + CNAME órfão | `dnsx` valida toda a lista, separa **Subdomínios totais** vs. **Hosts resolvidos** e `takeovers.py` testa takeover via HTTP |
+| **Portas e serviços web** | Passivo via Shodan InternetDB + CISA KEV/EPSS + GET/TLS profundo no apex (headers, cookies, CORS, WAF/CDN, `security.txt`, cert) | Varredura ativa nas 11 portas críticas (`naabu`), `ssh-audit`, `cloud`, `httpx`, `waf_origin` (`wafw00f` + bypass de origem) e ordenação `2xx`→`401/403`→redirects `https://` |
+| **Diagnóstico TLS e nota** | Handshake TLS + PQC + validade do certificado no apex | `tlsx` em todos os endpoints HTTPS (`certificates[]`) + nota `ssl_diagnosis.assessment` (`A+` a `F`/`T`) + PQC multi-host |
+| **Vulnerabilidades** | Sem Nuclei (exibe CISA KEV/EPSS se houver CVEs passivas + chamada comercial) | Nuclei (low+, até 5 min), EOL (`eol.py`), takeovers/buckets/WAF origin + prévia de 3 achados (`+N achados ocultos`) |
+| **E-mail, cabeçalhos, ameaças e score** | Anti-spoofing (SPF/DMARC/CAA/DNSSEC) + DNSBL + SaaS footprint + ASN/RDAP + `ransomware.live`/infostealers + Exposure Score (`0–100`/`A–F`) | Completo: SPF (10 lookups), DKIM, DMARC, MTA-STS, TLS-RPT, BIMI, CAA, STARTTLS, RDAP, headers HTTP, `dnstwist`, SaaS footprint, `scan_diff` e Exposure Score |
 
 > [!NOTE]
 > **Por que a contagem de subdomínios pode parecer diferente entre `quick` e `presales`?**
@@ -52,11 +52,15 @@ Entre o `quick` (segundos/poucos minutos, só passivo + apex) e o `standard` com
 
 Meta de poucos minutos. `--max-minutes` nasce em 5 nesse perfil e pode ser alterado. Não há crawling, varredura de portas, Nuclei, Nikto nem ZAP. O único contato com o alvo é um handshake TLS e um GET simples no apex, mais a sonda de troca de chaves.
 
-- Superfície: subdomínios pelo crt.sh e DNS (DoH, para não herdar o fake-IP do Docker Desktop), com os IPs.
-- Portas e CVEs: Shodan InternetDB (`https://internetdb.shodan.io/<ip>`), sem chave e sem pacote de varredura. O transporte manda `User-Agent: ECHO-RaioX (vivasecurity.com.br)`; sem isso o Cloudflare responde 403. O status HTTP e o motivo ficam em `internetdb_detail`.
+- Superfície: Certificate Transparency em paralelo (`crt.sh` com timeout de 10 s + CertSpotter + `CHAOS_API_KEY` opcional) e DoH paralelo (`A`/`AAAA`/`CNAME`), já sinalizando CNAMEs órfãos (`dangling_cnames`).
+- Inspeção profunda no apex (`target_probe`): nota de cabeçalhos HTTP (`A`–`F`), higiene de cookies, CORS, WAF/CDN, tecnologias expostas, `security.txt`, caminhos sensíveis em `robots.txt` e dias restantes do certificado TLS.
+- Portas e CVEs: Shodan InternetDB (`https://internetdb.shodan.io/<ip>`), com `User-Agent: ECHO-RaioX (vivasecurity.com.br)`, enriquecido com **CISA KEV** (cache local de 24 h em `output/.cache/catalog/cisa-kev.json`, sem chave) e **FIRST EPSS** (sem chave) em `cve_intel`.
 - Credenciais: número principal da busca `email:*@domínio` (total de registros e e-mails únicos @domínio). A busca `domain:` fica em `mentions`, com o rótulo "registros que citam o domínio". Senha não entra neste JSON.
-- Reputação: SPF/DMARC/DNSSEC em resumo, DNSBL e, se houver chave, Safe Browsing, URLhaus, VirusTotal. AbuseIPDB é reforço opcional.
+- Reputação & SaaS footprint: veredito real de anti-spoofing (SPF/DMARC/CAA/DNSSEC), inventário passivo de SaaS/terceiros (`saas_footprint`), DNSBL e, se houver chave, Safe Browsing, URLhaus, VirusTotal e AbuseIPDB (reforço opcional).
+- Infraestrutura & Ameaças (`infra`, `threat_intel`): ASN/organização via Team Cymru DNS, expiração de domínio via RDAP, menções em `ransomware.live` (sem chave), indícios de infostealers via Hudson Rock Cavalier OSINT (sem chave; reforço opcional via `HUDSONROCK_API_KEY`) e Shodan Full opcional (`SHODAN_API_KEY`).
 - Indicador pós-quântico: `ready` (pronto), `partial` (parcial) ou `not_ready` (não pronto).
+- Índice de Postura Externa (`exposure_score`): nota ponderada `0–100` (`A`–`F`) e Top 5 riscos priorizados, também calculado nas Fases B e C (considerando cabeçalhos HTTP, EOL e severidades).
+- Comparação incremental (`scan_diff` nas Fases B e C): compara contra o último scan completo não-`quick` do mesmo domínio em `output/` (`report/diff.py`) e renderiza no HTML/PDF.
 - Conclusão, metodologia e próximos passos, com serviços e contatos da VIVA lidos de `report/viva_catalog.json`.
 
 ### Fase B — relatório inicial
@@ -131,7 +135,7 @@ docker run --rm echo-scanner -d example.com -p quick --dry-run --no-banner
 docker run --rm echo-scanner -d example.com -p presales --dry-run --no-banner
 docker run --rm echo-scanner -d example.com --dry-run --no-banner
 docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "bash tests/test_quick_profile.sh && bash tests/test_port_targets.sh"
-docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "pip install -q --target /tmp/pydeps jsonschema && PYTHONPATH=/tmp/pydeps python3 -m unittest discover -s tests -p 'test_*.py'"
+docker run --rm --entrypoint bash -v "${PWD}:/work:ro" -w /work echo-scanner -c "pip install -q --target /tmp/pydeps jsonschema ruff && /tmp/pydeps/bin/ruff check --no-cache report/ tests/test_echo2_features.py && PYTHONPATH=/tmp/pydeps python3 -m unittest discover -s tests -p 'test_*.py'"
 ```
 
 O que precisa aparecer:
@@ -139,14 +143,14 @@ O que precisa aparecer:
 - `openssl version` mostra `OpenSSL 3.5`.
 - A lista de grupos TLS 1.3 contém `X25519MLKEM768`.
 - O dry-run do `quick` lista só o módulo `raiox`, orçamento de 5 min e `Raio-X: quick`. Não lista `ports`, `crawl`, `nuclei`, `nikto` nem `zap`.
-- O dry-run do `presales` lista `subdomains dns ports web tls nuclei`, orçamento de 10 min e `Raio-X: initial`.
+- O dry-run do `presales` lista `subdomains dns takeovers ports ssh_audit cloud web waf_origin tls nuclei`, orçamento de 10 min e `Raio-X: initial`.
 - O dry-run sem `-p` continua `standard`, com `Raio-X: initial`.
 - Os testes de portas, perfis, paralelismo e renderização passam (`OK`).
 
 Um scan de verdade só em domínio autorizado, com `output/` montado em `/app/output` e a API em `127.0.0.1:8080`:
 
 ```powershell
-docker run --rm -d --name echo-api -p 127.0.0.1:8080:8080 -v "${PWD}/output:/app/output" echo-scanner serve
+docker run --rm -d --name echo-api -p 127.0.0.1:8080:8080 -e ECHO_API_TOKEN="troque-por-um-token-seguro" -v "${PWD}/output:/app/output" echo-scanner serve
 ```
 
 `POST /api/scans` com `{"domain":"...","profile":"quick"}`. Enquanto `raio-x.json` estiver `running`, os números já podem ir para o site.

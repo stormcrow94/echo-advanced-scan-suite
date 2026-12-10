@@ -48,38 +48,43 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
   `report/raio-x.html`, `report/raio-x.pdf`) não expõem nomes de ferramentas ou provedores externos nos textos visíveis.
 - **Versões fixadas** em um único arquivo ([`scripts/versions.env`](scripts/versions.env)), usado pelo instalador
   nativo e pelo Dockerfile; binários oficiais pré-compilados (sem quebras de `go install @latest`).
-- **API REST** (Go, só stdlib) com token bearer opcional, limite de concorrência e download do relatório.
+- **API REST** (Go, só stdlib) com autenticação obrigatória por token (`Bearer` / `X-API-Key`), limite de concorrência e download do relatório ([referência da API](docs/API.md)).
 
 ## Módulos
 
 | Módulo | Ferramenta(s) | O que faz | Toca o alvo? |
 |---|---|---|---|
-| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), crt.sh | Enumeração passiva e paralela de subdomínios (Certificate Transparency + fontes públicas) | Não |
+| `subdomains` | [subfinder](https://github.com/projectdiscovery/subfinder), [findomain](https://github.com/Findomain/Findomain), [alterx](https://github.com/projectdiscovery/alterx), crt.sh | Enumeração passiva e paralela de subdomínios + permutações inteligentes (`standard`/`deep`) | Não (só DNS para `alterx`) |
 | `dns` | [dnsx](https://github.com/projectdiscovery/dnsx) | Resolve A/AAAA/CNAME e mantém só hosts resolvíveis | Só DNS |
+| `takeovers` | `report/takeovers.py` | Detecta CNAMEs órfãos e candidatos a Subdomain Takeover | DNS + HTTP leve |
 | `ports` | [naabu](https://github.com/projectdiscovery/naabu) | Top 100 (standard) / 1000 (deep) portas nos IPs já resolvidos, connect scan sem root, ciente de CDN | Sim (com limite) |
-| `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN | Sim |
+| `ssh_audit` | [ssh-audit](https://github.com/jtesta/ssh-audit) | Audita serviços SSH expostos (porta 22) para cifras/KEX fracos e CVEs | Sim |
+| `cloud` | `report/cloud_buckets.py` | Descobre buckets públicos em nuvem (AWS S3, GCP Storage, Azure Blob) | APIs de Cloud |
+| `web` | [httpx](https://github.com/projectdiscovery/httpx) | Serviços web ativos, status, título, servidor, tecnologias, CDN (+ checagem de EOL nos relatórios) | Sim |
+| `waf_origin` | [wafw00f](https://github.com/EnableSecurity/wafw00f) + `report/origin_bypass.py` | Identifica WAF e testa se IPs não-CDN expõem o servidor de origem fora da camada CDN/WAF | Sim |
 | `tls` | [tlsx](https://github.com/projectdiscovery/tlsx) | Certificados: expirado, autoassinado, nome divergente, não confiável, TLS legado e cifra negociada | Sim |
 | `urls` | [waymore](https://github.com/xnl-h4ck3r/waymore) | URLs históricas (Wayback, Common Crawl, OTX, URLScan, GhostArchive) | Não |
 | `crawl` | [katana](https://github.com/projectdiscovery/katana) | Crawling dos sites (profundidade 3, robots/sitemap, parsing de JS, tempo limitado) | Sim |
-| `js` | httpx + curl | Encontra arquivos JavaScript ativos e extrai endpoints/URLs | Sim |
+| `js` | httpx + curl + [gitleaks](https://github.com/gitleaks/gitleaks) | Encontra arquivos JavaScript ativos, extrai endpoints/URLs, testa `.js.map` e varre segredos localmente nos JS baixados | Sim (coleta JS) |
+| `github_leaks` | [trufflehog](https://github.com/trufflesecurity/trufflehog) | Busca segredos verificados em repositórios públicos do GitHub quando `GITHUB_ORG` está definido | Não |
 | `nuclei` | [nuclei](https://github.com/projectdiscovery/nuclei) | Templates de misconfiguration, exposições, painéis, takeover, SSL e DNS (low+); o deep adiciona o profile `recommended` e info | Sim |
 | `nikto` | [nikto](https://github.com/sullo/nikto) | Verificações do servidor web (só deep, sem testes de DoS, tempo limitado) | Sim |
 | `zap` | [ZAP baseline](https://www.zaproxy.org/docs/docker/baseline-scan/) | Scan passivo baseline (deep + `--zap`, requer `zap-baseline.py`) | Sim |
-| `raiox` | crt.sh, DNS, Shodan InternetDB, tlsx, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`). Também gera HTML/PDF/JSON das fases B/C (incluindo avaliação TLS local) em `presales`, `standard` e `deep` | Handshake + um GET |
+| `raiox` | crt.sh, CertSpotter, DNS/DoH, InternetDB, CISA KEV/EPSS, tlsx, OpenSSL 3.5 | Fase A JSON + HTML/PDF (`quick`, com inspeção profunda no apex, SaaS footprint, ransomware/stealers e score). Também gera HTML/PDF/JSON das fases B/C | Handshake + um GET |
 
 ## Perfis
 
 | Perfil | Módulos | Quando usar |
 |---|---|---|
-| `quick` | Handshake TLS e um GET no apex, mais crt.sh (até 30 nomes), DNS, InternetDB e a contagem do DeHashed. Sem crawling, portas, Nuclei, Nikto ou ZAP | Triagem/demonstração instantânea de pré-venda (~15–40 s, Fase A); `--max-minutes` padrão 5 |
+| `quick` | CT paralelo (`crt.sh` + CertSpotter) + DNS DoH, inspeção profunda no apex (nota de cabeçalhos, cookies, CORS, WAF/CDN, `security.txt`, validade do cert), InternetDB + CISA KEV/EPSS, contagem do DeHashed, anti-spoofing + SaaS footprint, ASN/RDAP, OSINT de ransomware/infostealers, PQC e Exposure Score (`0–100`/`A–F`). Sem crawling, portas, Nuclei, Nikto ou ZAP | Triagem/demonstração instantânea de pré-venda (~15–25 s, Fase A); `--max-minutes` padrão 5 |
 | `passive` | subdomains, dns, urls | Só OSINT; nenhum tráfego HTTP ao alvo |
-| `presales` | subdomains, dns, ports (11 portas críticas), web, tls, nuclei | Pré-venda completa e rápida (~6–11 min em cache frio): `--max-minutes` 10, Nuclei 5 min, grava a fase B |
-| `standard` *(padrão)* | + ports (top 100), web, tls, crawl, js, nuclei (não intrusivo) | Revisão periódica de exposição externa (~20–30 min) |
+| `presales` | subdomains, dns, takeovers, ports (11 portas críticas), ssh_audit, cloud, web, waf_origin, tls, nuclei | Pré-venda completa e rápida (~6–11 min em cache frio): `--max-minutes` 10, Nuclei 5 min, grava a fase B (+ EOL e scan diff) |
+| `standard` *(padrão)* | + takeovers, ports (top 100), ssh_audit, cloud, web, waf_origin, tls, crawl, js (`gitleaks` + `.js.map`), github_leaks\*, nuclei (não intrusivo) | Revisão periódica de exposição externa (~20–30 min) |
 | `deep` | + ports (top 1000), perfil `recommended` do nuclei (CVEs), nikto, zap\* | Avaliações autorizadas com janela de manutenção |
 
 **Principais diferenças entre `quick` e `presales`:**
-- **Profundidade vs. velocidade:** o `quick` fecha em segundos porque não enumera subdomínios via `subfinder`/`findomain` nem varre portas/web/Nuclei; o `presales` faz descoberta completa, testa as 11 portas críticas, sonda HTTP (`httpx`), inspeciona todos os certificados (`tlsx`), calcula a nota TLS local (`ssl_diagnosis.assessment`), valida e-mail (SPF/DKIM/DMARC/STARTTLS/RDAP), cabeçalhos e domínios parecidos (`dnstwist`).
-- **Subdomínios vs. Hosts resolvidos:** no `quick`, o KPI *Subdomínios* lista até 30 nomes históricos do `crt.sh` (incluindo domínios que já não resolvem no DNS, e pode cair para 1 se o `crt.sh` der 502). No `presales`, *Subdomínios* traz toda a união passiva (`subfinder` + `findomain` + `crt.sh`), enquanto **Hosts resolvidos** mostra apenas o subconjunto com IP ativo no DNS hoje.
+- **Profundidade vs. velocidade:** o `quick` fecha em ~15–25 s porque não enumera subdomínios via `subfinder`/`findomain` nem varre portas/web/Nuclei, mas já entrega nota de cabeçalhos HTTP, WAF/CDN, anti-spoofing real, SaaS footprint, ASN/RDAP, OSINT de ransomware/infostealers, PQC e Exposure Score; o `presales` faz descoberta completa, checa takeovers e buckets públicos, testa as 11 portas críticas, audita SSH, sonda HTTP (`httpx`) + WAF/bypass de origem, inspeciona todos os certificados (`tlsx`), detecta software EOL, roda Nuclei (5 min) e executa validações completas de e-mail e `dnstwist`.
+- **Subdomínios vs. Hosts resolvidos:** no `quick`, o KPI *Subdomínios* lista até 30 nomes descobertos via Certificate Transparency em paralelo (`crt.sh` + CertSpotter + Chaos opcional), incluindo registros antigos que já não resolvem no DNS. No `presales`, *Subdomínios* traz toda a união passiva (`subfinder` + `findomain` + `crt.sh`), enquanto **Hosts resolvidos** mostra apenas o subconjunto com IP ativo no DNS hoje.
 - **Aplicações Web:** o Raio-X ordena as URLs ativas por relevância (`2xx` → `401/403` → redirects `https://` → `4xx/5xx` → redirects `http://`) e resume destinos de `301`/`302` (ex.: SSO/login) sem tokens longos.
 
 O `standard` continua sendo o padrão. O `quick` grava a fase A (`raio-x.json`) aos poucos, com `status: running` até o fim; `presales` e `standard` gravam a fase B (relatório inicial); e `deep` grava a fase C (export completo para o LUCID, sem chamar o LUCID). Toda fase também gera `report/raio-x.html` e `report/raio-x.pdf` sem citar ferramentas ou provedores externos. A fase sai do perfil, ou de `--raio-x quick|initial|full|off` (`--report` é atalho e não mexe no `--format`). Os coletores de cada fase rodam em paralelo mantendo a ordem determinística, e as fases B/C reaproveitam o cache do domínio (`ECHO_CACHE_TTL_HOURS`, padrão 24 h). O passo a passo está em [docs/RAIO-X.md](docs/RAIO-X.md).
@@ -237,9 +242,11 @@ curl -s "$API/api/scans/recon-example.com-2026-11-25-120000" -H "Authorization: 
 curl -s -o relatorio.pdf "$API/api/scans/recon-example.com-2026-11-25-120000/report?format=pdf&lang=pt-BR" -H "Authorization: Bearer $TOKEN"
 ```
 
-Configuração da API: `ECHO_API_TOKEN` (fortemente recomendado; sem ele a API fica sem autenticação e registra um
-aviso), `ECHO_API_ADDR` (padrão `:8080`), `PORT`, `ECHO_MAX_CONCURRENT` (padrão 2; acima disso retorna `429`),
-`OUTPUT_DIR`. Erros vêm em JSON: `{"error":"…"}`. Nunca exponha a API na internet sem token e TLS (proxy reverso).
+Configuração da API: `ECHO_API_TOKEN` (obrigatório — a API se recusa a iniciar sem ele; envie via `Authorization: Bearer <token>` ou `X-API-Key: <token>`), `ECHO_API_ADDR` (padrão `:8080`), `PORT`, `ECHO_MAX_CONCURRENT` (padrão 2; acima disso retorna `429`),
+`OUTPUT_DIR`. Nunca exponha a API na internet sem token e TLS (proxy reverso).
+
+- **Sem dados / vazio**: `GET /api/scans` retorna `{"scans":[]}` quando vazio; em `GET /api/scans/{id}`, listas principais vazias ou ausentes (`subdomains`, `hosts.resolved`, `hosts.ports`, `hosts.alive`, `urls`, `js.endpoints`, `vulns`) retornam `null`, enquanto campos opcionais (`profile`, `error`, `modules`, `js.urls`, `nikto`, `zap`, `report_files`) são omitidos; `/report` e `/raio-x` retornam `404` se ainda não existirem.
+- **Erros**: JSON `{"error":"…"}` com `400` (JSON/domínio/parâmetro/ID inválido), `401` (token ausente ou inválido), `404` (scan, relatório ou `raio-x.json` ausente), `409` (já há scan rodando para o mesmo domínio), `429` (limite `ECHO_MAX_CONCURRENT` atingido), `500` (erro de SO/execução). Detalhes completos em [`docs/API.md`](docs/API.md).
 
 ## Estrutura de saída
 
@@ -256,13 +263,21 @@ output/recon-example.com-2026-11-25-120000/
 │   ├── ports.txt            # host:porta abertos (após o filtro de "tudo aberto")
 │   ├── ports_all_open.txt   # hosts que respondem em ≥80% das portas (firewall/WAF/tarpit)
 │   ├── httpx.json           # detalhes da sondagem web
+│   ├── wafw00f.json         # identificação de WAF (presales/standard/deep)
 │   └── alive.txt            # URLs web ativas
 ├── tls/tlsx.json            # dados dos certificados
 ├── urls.txt                 # URLs históricas (waymore)
 ├── urls/crawl.txt           # URLs rastreadas (katana)
 ├── js/js_urls.txt           # arquivos JavaScript ativos
 ├── js/endpoints.txt         # endpoints extraídos do JS
+├── js/sourcemaps.txt        # sourcemaps .js.map acessíveis publicamente
 ├── vulns/nuclei.json|.txt   # achados do Nuclei (JSONL + texto)
+├── vulns/takeovers.json     # CNAMEs órfãos e candidatos a Subdomain Takeover
+├── vulns/ssh_audit.json     # auditoria de SSH (porta 22)
+├── vulns/cloud_buckets.json # buckets públicos S3/GCP/Azure
+├── vulns/origin_bypass.json # IPs de origem não-CDN que expõem o site fora do WAF
+├── vulns/gitleaks.json      # segredos mascarados encontrados nos JS baixados
+├── vulns/trufflehog.json    # segredos verificados em GITHUB_ORG (opcional)
 ├── vulns/nikto_*.json       # Nikto (deep)
 ├── raio-x.json              # JSON vivo/final do Raio-X (fases A/B/C)
 └── report/
@@ -291,6 +306,9 @@ além dos ajustes finos (chaves de API e opções do Raio-X em [`.env.example`](
 | `ECHO_FORCE_PORTS` | `false` | Varre portas mesmo com proxy fake-IP detectado |
 | `DOH_URL` | `https://cloudflare-dns.com/dns-query` | Endpoint DNS-over-HTTPS usado para re-resolver hosts em redes fake-IP |
 | `NIKTO_MAX_HOSTS` / `ZAP_MAX_HOSTS` | `5` / `3` | Hosts analisados pelo Nikto / ZAP |
+| `SHODAN_API_KEY` / `CHAOS_API_KEY` | vazio | Reforço opcional de Shodan Full API e ProjectDiscovery Chaos na Fase A |
+| `HUDSONROCK_API_KEY` / `GITHUB_ORG` | vazio | Chave opcional Hudson Rock e org do GitHub para habilitar `github_leaks` (`trufflehog`) |
+| `ECHO_KEV_TTL_HOURS` | `24` | TTL em horas do cache local do catálogo CISA KEV |
 | `TZ` (Docker) | `UTC` | Fuso dos horários e relatórios, ex.: `America/Sao_Paulo` |
 
 ## Solução de problemas
