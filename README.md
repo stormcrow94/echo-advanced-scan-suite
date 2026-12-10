@@ -48,7 +48,7 @@ export** in English or Brazilian Portuguese. It runs as a CLI, as a Docker image
   `report/raio-x.html`, `report/raio-x.pdf`) omit internal tool and vendor names from user-facing text.
 - **Pinned tool versions** in one file ([`scripts/versions.env`](scripts/versions.env)) shared by the native
   installer and the Dockerfile; prebuilt official binaries (no `go install @latest` breakage).
-- **REST API** (Go, stdlib only) with optional bearer token, concurrency limit and report download.
+- **REST API** (Go, stdlib only) with required token auth (`Bearer` / `X-API-Key`), concurrency limit and report download ([API reference](docs/API.md)).
 
 ## Modules
 
@@ -244,8 +244,10 @@ curl -s -o report.pdf "$API/api/scans/recon-example.com-2026-11-25-120000/report
 
 API settings: `ECHO_API_TOKEN` (required — the server refuses to start without it; send via `Authorization: Bearer <token>` or `X-API-Key: <token>`),
 `ECHO_API_ADDR` (default `:8080`), `PORT`, `ECHO_MAX_CONCURRENT` (default 2, returns `429` beyond it),
-`OUTPUT_DIR`. Errors are JSON: `{"error":"…"}`. Never expose the API to the internet without a token and TLS
-(reverse proxy).
+`OUTPUT_DIR`. Never expose the API to the internet without a token and TLS (reverse proxy).
+
+- **Empty / missing data**: `GET /api/scans` returns `{"scans":[]}` when empty; in `GET /api/scans/{id}`, missing/empty core lists (`subdomains`, `hosts.resolved`, `hosts.ports`, `hosts.alive`, `urls`, `js.endpoints`, `vulns`) return `null`, while optional fields (`profile`, `error`, `modules`, `js.urls`, `nikto`, `zap`, `report_files`) are omitted; `/report` and `/raio-x` return `404` if not generated yet.
+- **Errors**: JSON `{"error":"…"}` with `400` (invalid JSON/domain/parameter/ID), `401` (missing/invalid token), `404` (scan, report, or `raio-x.json` not found), `409` (scan already running for that domain), `429` (`ECHO_MAX_CONCURRENT` reached), `500` (OS/execution error). Full contract in [`docs/API.md`](docs/API.md).
 
 ## Output structure
 

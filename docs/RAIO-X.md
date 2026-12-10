@@ -150,7 +150,7 @@ O que precisa aparecer:
 Um scan de verdade só em domínio autorizado, com `output/` montado em `/app/output` e a API em `127.0.0.1:8080`:
 
 ```powershell
-docker run --rm -d --name echo-api -p 127.0.0.1:8080:8080 -v "${PWD}/output:/app/output" echo-scanner serve
+docker run --rm -d --name echo-api -p 127.0.0.1:8080:8080 -e ECHO_API_TOKEN="troque-por-um-token-seguro" -v "${PWD}/output:/app/output" echo-scanner serve
 ```
 
 `POST /api/scans` com `{"domain":"...","profile":"quick"}`. Enquanto `raio-x.json` estiver `running`, os números já podem ir para o site.

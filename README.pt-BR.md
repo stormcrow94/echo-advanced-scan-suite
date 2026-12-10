@@ -48,7 +48,7 @@ profissional e um export JSON** em português ou inglês. Funciona como CLI, ima
   `report/raio-x.html`, `report/raio-x.pdf`) não expõem nomes de ferramentas ou provedores externos nos textos visíveis.
 - **Versões fixadas** em um único arquivo ([`scripts/versions.env`](scripts/versions.env)), usado pelo instalador
   nativo e pelo Dockerfile; binários oficiais pré-compilados (sem quebras de `go install @latest`).
-- **API REST** (Go, só stdlib) com token bearer opcional, limite de concorrência e download do relatório.
+- **API REST** (Go, só stdlib) com autenticação obrigatória por token (`Bearer` / `X-API-Key`), limite de concorrência e download do relatório ([referência da API](docs/API.md)).
 
 ## Módulos
 
@@ -243,7 +243,10 @@ curl -s -o relatorio.pdf "$API/api/scans/recon-example.com-2026-11-25-120000/rep
 ```
 
 Configuração da API: `ECHO_API_TOKEN` (obrigatório — a API se recusa a iniciar sem ele; envie via `Authorization: Bearer <token>` ou `X-API-Key: <token>`), `ECHO_API_ADDR` (padrão `:8080`), `PORT`, `ECHO_MAX_CONCURRENT` (padrão 2; acima disso retorna `429`),
-`OUTPUT_DIR`. Erros vêm em JSON: `{"error":"…"}`. Nunca exponha a API na internet sem token e TLS (proxy reverso).
+`OUTPUT_DIR`. Nunca exponha a API na internet sem token e TLS (proxy reverso).
+
+- **Sem dados / vazio**: `GET /api/scans` retorna `{"scans":[]}` quando vazio; em `GET /api/scans/{id}`, listas principais vazias ou ausentes (`subdomains`, `hosts.resolved`, `hosts.ports`, `hosts.alive`, `urls`, `js.endpoints`, `vulns`) retornam `null`, enquanto campos opcionais (`profile`, `error`, `modules`, `js.urls`, `nikto`, `zap`, `report_files`) são omitidos; `/report` e `/raio-x` retornam `404` se ainda não existirem.
+- **Erros**: JSON `{"error":"…"}` com `400` (JSON/domínio/parâmetro/ID inválido), `401` (token ausente ou inválido), `404` (scan, relatório ou `raio-x.json` ausente), `409` (já há scan rodando para o mesmo domínio), `429` (limite `ECHO_MAX_CONCURRENT` atingido), `500` (erro de SO/execução). Detalhes completos em [`docs/API.md`](docs/API.md).
 
 ## Estrutura de saída
 
