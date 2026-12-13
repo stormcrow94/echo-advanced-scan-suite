@@ -91,8 +91,8 @@ class RaioxParallelTest(unittest.TestCase):
                 routes, includes = raiox_helpers.phase_b_routes()
                 base_transport = raiox_helpers.MapTransport(routes)
 
-                def delayed_tls_runner(domain):
-                    time.sleep(ssl_delay)
+                def delayed_tls_runner(domain, delay=ssl_delay):
+                    time.sleep(delay)
                     return "ok", {
                         "host": domain,
                         "port": "443",
