@@ -23,7 +23,7 @@ from raiox.pqc import (
     supports_hybrid,
 )
 
-DOH_TYPES = {"A": "1", "AAAA": "28", "TXT": "16", "MX": "15", "CAA": "257", "DS": "43", "NS": "2"}
+DOH_TYPES = {"A": "1", "AAAA": "28", "CNAME": "5", "TXT": "16", "MX": "15", "CAA": "257", "DS": "43", "NS": "2"}
 
 
 def openssl_binary() -> str:
@@ -136,12 +136,76 @@ class LiveProbes:
         try:
             with urllib.request.urlopen(req, timeout=self.timeout) as resp:
                 headers = {key.lower(): value for key, value in resp.headers.items()}
-                return {"status_code": resp.status, "final_url": resp.geturl() or url, "headers": headers, "error": ""}
+                set_cookies = resp.headers.get_all("Set-Cookie") or []
+                snippet = resp.read(32768).decode("utf-8", "replace")
+                title_m = re.search(r"<title[^>]*>(.*?)</title>", snippet, re.I | re.S)
+                title = re.sub(r"\s+", " ", title_m.group(1)).strip()[:140] if title_m else ""
+                return {
+                    "status_code": resp.status,
+                    "final_url": resp.geturl() or url,
+                    "headers": headers,
+                    "set_cookies": set_cookies,
+                    "title": title,
+                    "error": "",
+                }
         except urllib.error.HTTPError as exc:
             headers = {key.lower(): value for key, value in (exc.headers or {}).items()}
-            return {"status_code": exc.code, "final_url": exc.geturl() or url, "headers": headers, "error": ""}
+            set_cookies = exc.headers.get_all("Set-Cookie") if exc.headers else []
+            return {
+                "status_code": exc.code,
+                "final_url": exc.geturl() or url,
+                "headers": headers,
+                "set_cookies": set_cookies or [],
+                "title": "",
+                "error": "",
+            }
         except Exception:
-            return {"status_code": None, "final_url": "", "headers": {}, "error": "falha"}
+            return {"status_code": None, "final_url": "", "headers": {}, "set_cookies": [], "title": "", "error": "falha"}
+
+    def well_known(self, domain: str) -> dict:
+        out = {"security_txt_present": False, "robots_body": ""}
+        for key, path in (("sec", "/.well-known/security.txt"), ("rob", "/robots.txt")):
+            req = urllib.request.Request(f"https://{domain}{path}", method="GET", headers={"User-Agent": USER_AGENT})
+            try:
+                with urllib.request.urlopen(req, timeout=4) as resp:
+                    body = resp.read(16384).decode("utf-8", "replace")
+                    if key == "sec" and resp.status == 200 and ("contact:" in body.lower() or "policy:" in body.lower()):
+                        out["security_txt_present"] = True
+                    elif key == "rob" and resp.status == 200:
+                        out["robots_body"] = body
+            except Exception:
+                continue
+        return out
+
+    def tls_cert_quick(self, host: str, port: int = 443) -> dict:
+        from datetime import datetime, timezone
+
+        try:
+            ctx = ssl.create_default_context()
+            with socket.create_connection((host, port), timeout=4) as sock:
+                with ctx.wrap_socket(sock, server_hostname=host) as ssock:
+                    cert = ssock.getpeercert() or {}
+        except Exception:
+            return {}
+        not_after_raw = str(cert.get("notAfter") or "")
+        days_remaining = None
+        not_after_iso = ""
+        if not_after_raw:
+            try:
+                dt = datetime.strptime(not_after_raw, "%b %d %H:%M:%S %Y %Z").replace(tzinfo=timezone.utc)
+                not_after_iso = dt.isoformat(timespec="seconds")
+                days_remaining = (dt - datetime.now(timezone.utc)).days
+            except ValueError:
+                pass
+        issuer = ""
+        for rdn in cert.get("issuer") or ():
+            for k, v in rdn:
+                if k in ("organizationName", "commonName"):
+                    issuer = str(v)
+                    break
+            if issuer:
+                break
+        return {"not_after": not_after_iso, "days_remaining": days_remaining, "issuer": issuer}
 
     def starttls(self, host: str, port: int = 25) -> dict:
         empty = {"ok": False, "cert_algorithm": "", "cert_bits": None, "not_after": "", "detail": ""}

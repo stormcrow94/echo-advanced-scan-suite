@@ -6,6 +6,7 @@ from html import escape
 from viva_theme import BLUE, FONT_BODY, FONT_HEADING, MAGENTA, NAVY, VIOLET
 
 from raiox.view import (
+    apex_posture_rows,
     app_title_label,
     build_kpis,
     clean_report_text,
@@ -15,8 +16,10 @@ from raiox.view import (
     phase_label,
     pq_label,
     pqc_rows,
+    scan_diff_rows,
     sev_label,
     source_label,
+    threat_intel_rows,
     triage_counts,
 )
 
@@ -64,6 +67,28 @@ def _surface_section(doc: dict, phase: str) -> str:
         parts.append(_table(["IP", "Status", "Portas", "CVEs", "Hostnames"], idb_rows))
         if doc.get("internetdb_detail"):
             parts.append(f'<p class="muted">{_e(clean_report_text(doc.get("internetdb_detail")))}</p>')
+        apex_rows = [[_e(k), _e(v)] for k, v in apex_posture_rows(doc)]
+        if apex_rows:
+            parts.append("<h3>Postura Web &amp; Cabeçalhos (Domínio Principal)</h3>")
+            parts.append(_table(["Controle", "Resultado"], apex_rows))
+        dangling = surf.get("dangling_cnames") or []
+        if dangling:
+            d_rows = [[f'<code>{_e(d.get("host"))}</code>', f'<code>{_e(d.get("cname"))}</code>', _e(d.get("provider"))] for d in dangling]
+            parts.append("<h3>Subdomínios com CNAME Órfão (Risco de Takeover)</h3>")
+            parts.append(_table(["Subdomínio", "Alvo CNAME", "Provedor"], d_rows))
+        cve_items = (doc.get("cve_intel") or {}).get("items") or []
+        if cve_items:
+            c_rows = [
+                [
+                    f'<code>{_e(c.get("cve"))}</code>',
+                    "<strong>SIM</strong>" if c.get("kev") else "Não",
+                    f'{round((c.get("epss") or 0) * 100, 2)}%' if c.get("epss") is not None else "-",
+                    "Ransomware conhecido" if c.get("ransomware_use") else "-",
+                ]
+                for c in cve_items[:15]
+            ]
+            parts.append("<h3>Priorização de CVEs (Exploração Ativa &amp; Probabilidade)</h3>")
+            parts.append(_table(["CVE", "Exploração Ativa", "Prob. 30 dias", "Observação"], c_rows))
     else:
         apps = doc.get("applications") or []
         app_rows = [
@@ -222,6 +247,15 @@ def _email_headers_lookalikes_section(doc: dict, phase: str) -> str:
     parts.append("<h3>Autenticação de E-mail &amp; Reputação</h3>")
     parts.append(_table(["Controle", "Status", "Detalhe"], posture))
 
+    saas = (doc.get("reputation") or {}).get("saas_footprint") or doc.get("saas_footprint") or []
+    if saas:
+        s_rows = [[_e(item.get("name")), _e(item.get("category")), _e(item.get("evidence"))] for item in saas[:15]]
+        parts.append("<h3>Ecossistema SaaS &amp; Terceiros Detectados (Passivo)</h3>")
+        parts.append(_table(["Serviço / Plataforma", "Categoria", "Evidência"], s_rows))
+    ti_rows = [[_e(k), f"<strong>{_e(st)}</strong>", _e(dt)] for k, st, dt in threat_intel_rows(doc)]
+    if ti_rows:
+        parts.append("<h3>Monitoramento de Ameaças &amp; Vazamentos</h3>")
+        parts.append(_table(["Sinal", "Resultado", "Detalhe"], ti_rows))
     if phase in ("b", "c"):
         headers = doc.get("http_headers") or []
         h_rows = [
@@ -247,6 +281,10 @@ def _email_headers_lookalikes_section(doc: dict, phase: str) -> str:
         parts.append(_table(["Domínio", "DNS A", "Técnica"], lk_rows, lk_empty))
         if len(lk_domains) > 12:
             parts.append(f'<p class="muted">+{len(lk_domains) - 12} domínio(s) parecido(s) no JSON completo.</p>')
+        diff_rows = [[_e(k), f"<strong>{_e(v)}</strong>"] for k, v in scan_diff_rows(doc)]
+        if diff_rows:
+            parts.append("<h3>Evolução desde o Scan Anterior</h3>")
+            parts.append(_table(["Indicador", "Contagem / Referência"], diff_rows))
     return "\n".join(parts)
 
 
@@ -264,6 +302,20 @@ def render_html(doc: dict) -> str:
         f'<div class="kpi"><div class="kpi-val">{_e(val)}</div><div class="kpi-lbl">{_e(lbl)}</div></div>'
         for lbl, val in build_kpis(doc)
     )
+    exp = doc.get("exposure_score") or {}
+    score_html = ""
+    if exp and exp.get("score") is not None:
+        risks_li = "".join(
+            f'<li><span class="sev sev-{_e(r.get("severity"))}">{_e(sev_label(r.get("severity")))}</span> {_e(r.get("title"))}</li>'
+            for r in (exp.get("top_risks") or [])
+        )
+        score_html = (
+            f'<section class="cta-box"><strong>Índice de Postura Externa:</strong> '
+            f'<span class="badge">{_e(exp.get("score"))}/100 · Nota {_e(exp.get("grade"))}</span> '
+            f'<span class="muted">(risco {_e(exp.get("risk_level"))})</span>'
+            + (f"<ul>{risks_li}</ul>" if risks_li else "")
+            + "</section>"
+        )
     modules = doc.get("modules") or {}
     chips = "".join(
         f'<li><span>{_e(module_label(name))}</span> <strong>{_e(state)}</strong></li>'
@@ -347,6 +399,7 @@ footer {{ margin-top: 32px; padding-top: 16px; border-top: 1px solid #dbe2f0; fo
 </header>
 <main>
 <section class="kpis">{kpis}</section>
+{score_html}
 <h2>Módulos Executados</h2>
 <ul class="mods">{chips}</ul>
 {_surface_section(doc, phase_raw)}

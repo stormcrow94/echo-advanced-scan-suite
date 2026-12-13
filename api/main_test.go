@@ -52,15 +52,76 @@ func newTestServer(t *testing.T, token string) (*server, string) {
 		running: map[string]*exec.Cmd{}}, dir
 }
 
+func TestLoadConfigRequiresToken(t *testing.T) {
+	t.Setenv("ECHO_API_TOKEN", "")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("expected error when ECHO_API_TOKEN is empty")
+	}
+	t.Setenv("ECHO_API_TOKEN", "   ")
+	if _, err := loadConfig(); err == nil {
+		t.Fatal("expected error when ECHO_API_TOKEN is whitespace")
+	}
+	t.Setenv("ECHO_API_TOKEN", "  s3cret  ")
+	t.Setenv("OUTPUT_DIR", t.TempDir())
+	cfg, err := loadConfig()
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if cfg.Token != "s3cret" {
+		t.Fatalf("expected trimmed token, got %q", cfg.Token)
+	}
+}
+
 func TestAuthAndValidation(t *testing.T) {
+	// Even if constructed directly without a token, auth must fail closed.
+	emptySrv, _ := newTestServer(t, "")
+	for _, hdr := range []struct{ k, v string }{
+		{"", ""},
+		{"Authorization", "Bearer "},
+		{"X-API-Key", ""},
+	} {
+		req := httptest.NewRequest(http.MethodGet, "/api/scans", nil)
+		if hdr.k != "" {
+			req.Header.Set(hdr.k, hdr.v)
+		}
+		rr := httptest.NewRecorder()
+		emptySrv.routes().ServeHTTP(rr, req)
+		if rr.Code != http.StatusUnauthorized {
+			t.Fatalf("expected 401 when server token is empty (%s=%q), got %d", hdr.k, hdr.v, rr.Code)
+		}
+	}
+
 	s, dir := newTestServer(t, "s3cret")
 	h := s.routes()
 
-	req := httptest.NewRequest(http.MethodGet, "/api/scans", nil)
+	req := httptest.NewRequest(http.MethodGet, "/api/health", nil)
 	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 on /api/health without token, got %d", rr.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/scans", nil)
+	rr = httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	if rr.Code != http.StatusUnauthorized {
 		t.Fatalf("expected 401 without token, got %d", rr.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/scans", nil)
+	req.Header.Set("Authorization", "s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusUnauthorized {
+		t.Fatalf("expected 401 without Bearer prefix, got %d", rr.Code)
+	}
+
+	req = httptest.NewRequest(http.MethodGet, "/api/scans", nil)
+	req.Header.Set("X-API-Key", "s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("expected 200 with X-API-Key, got %d", rr.Code)
 	}
 
 	req = httptest.NewRequest(http.MethodGet, "/api/scans", nil)
@@ -122,9 +183,12 @@ func TestAuthAndValidation(t *testing.T) {
 	_ = dir
 }
 
-func startExampleScan(t *testing.T, h http.Handler) *httptest.ResponseRecorder {
+func startExampleScan(t *testing.T, h http.Handler, token string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"passive","format":"none"}`))
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
+	}
 	rr := httptest.NewRecorder()
 	h.ServeHTTP(rr, req)
 	return rr
@@ -161,11 +225,11 @@ exit 0
 	}
 
 	s := &server{
-		cfg:     config{OutputDir: rel, MaxConcurrent: 1, ReconScript: script},
+		cfg:     config{OutputDir: rel, Token: "s3cret", MaxConcurrent: 1, ReconScript: script},
 		running: map[string]*exec.Cmd{},
 	}
 	t.Setenv("PROBE_LOG", probe)
-	rr := startExampleScan(t, s.routes())
+	rr := startExampleScan(t, s.routes(), "s3cret")
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d: %s", rr.Code, rr.Body.String())
 	}
@@ -191,7 +255,7 @@ exit 0
 }
 
 func TestScanIDUniqueWhenDirectoryExists(t *testing.T) {
-	s, dir := newTestServer(t, "")
+	s, dir := newTestServer(t, "s3cret")
 	s.cfg.MaxConcurrent = 2
 	frozen := time.Date(2026, 11, 26, 15, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return frozen }
@@ -199,7 +263,7 @@ func TestScanIDUniqueWhenDirectoryExists(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, existing), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	rr := startExampleScan(t, s.routes())
+	rr := startExampleScan(t, s.routes(), "s3cret")
 	if rr.Code != http.StatusAccepted {
 		t.Fatalf("expected 202, got %d: %s", rr.Code, rr.Body.String())
 	}
@@ -219,12 +283,12 @@ func TestScanIDUniqueWhenDirectoryExists(t *testing.T) {
 }
 
 func TestScanIDUniqueAfterQuickRetry(t *testing.T) {
-	s, dir := newTestServer(t, "")
+	s, dir := newTestServer(t, "s3cret")
 	s.cfg.MaxConcurrent = 2
 	frozen := time.Date(2026, 11, 26, 15, 0, 0, 0, time.UTC)
 	s.now = func() time.Time { return frozen }
 
-	rr1 := startExampleScan(t, s.routes())
+	rr1 := startExampleScan(t, s.routes(), "s3cret")
 	if rr1.Code != http.StatusAccepted {
 		t.Fatalf("first start: expected 202, got %d: %s", rr1.Code, rr1.Body.String())
 	}
@@ -248,7 +312,7 @@ func TestScanIDUniqueAfterQuickRetry(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	rr2 := startExampleScan(t, s.routes())
+	rr2 := startExampleScan(t, s.routes(), "s3cret")
 	if rr2.Code != http.StatusAccepted {
 		t.Fatalf("retry: expected 202, got %d: %s", rr2.Code, rr2.Body.String())
 	}
@@ -266,7 +330,7 @@ func TestScanIDUniqueAfterQuickRetry(t *testing.T) {
 }
 
 func TestRaioXEndpoint(t *testing.T) {
-	s, dir := newTestServer(t, "")
+	s, dir := newTestServer(t, "s3cret")
 	id := "recon-example.com-2026-12-04-120000"
 	scan := filepath.Join(dir, id)
 	if err := os.MkdirAll(scan, 0o755); err != nil {
@@ -277,6 +341,7 @@ func TestRaioXEndpoint(t *testing.T) {
 		t.Fatal(err)
 	}
 	req := httptest.NewRequest(http.MethodGet, "/api/scans/"+id+"/raio-x", nil)
+	req.Header.Set("Authorization", "Bearer s3cret")
 	rr := httptest.NewRecorder()
 	s.routes().ServeHTTP(rr, req)
 	if rr.Code != http.StatusOK {

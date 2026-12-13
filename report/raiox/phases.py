@@ -8,6 +8,9 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from raiox.collect import (
+    _rdap,
+    _records,
+    _txt,
     collect_credentials,
     collect_headers,
     collect_internetdb,
@@ -22,8 +25,15 @@ from raiox.collect import (
     rsa_from_hosts,
     surface_from_scan,
 )
+from raiox.cve_intel import enrich_cves
 from raiox.io import PRODUCT, SCHEMA_NAME, SCHEMA_VERSION, Publisher
 from raiox.pqc import CERT_NOTE
+from raiox.quick_intel import (
+    collect_infra_context,
+    collect_threat_intel,
+    compute_exposure_score,
+    detect_saas_footprint,
+)
 from raiox.tls_assessment import (
     cached_tls_local,
     collect_tls_local,
@@ -153,11 +163,12 @@ def run_phase_a(ctx: Ctx) -> dict:
     lock = threading.Lock()
     ctx.publisher.publish(doc)
     _step(doc, "surface", ctx.publisher, lambda: collect_surface(
-        ctx.domain, ctx.transport, ctx.resolver, ctx.cache, _limit(ctx, "crt_max", 30)
+        ctx.domain, ctx.transport, ctx.resolver, ctx.cache, _limit(ctx, "crt_max", 30),
+        chaos_key=ctx.keys.get("chaos", ""),
     ), lock)
     ips = [item["ip"] for item in doc.get("attack_surface", {}).get("ips", [])]
     _run_parallel(doc, ctx.publisher, lock, [
-        ("probe", lambda: collect_probe(ctx.domain, ctx.probes.http_get)),
+        ("probe", lambda: collect_probe(ctx.domain, ctx.probes.http_get, probes=ctx.probes)),
         ("internetdb", lambda: collect_internetdb(
             ips, ctx.transport, ctx.cache, _limit(ctx, "internetdb_max", 15)
         )),
@@ -167,10 +178,22 @@ def run_phase_a(ctx: Ctx) -> dict:
         ("reputation", lambda: collect_reputation(
             ctx.domain, ips, ctx.resolver, ctx.transport, ctx.keys
         )),
+        ("infra", lambda: collect_infra_context(
+            ctx.domain, ips, ctx.resolver, ctx.transport, ctx.cache, _rdap
+        )),
+        ("threat_intel", lambda: collect_threat_intel(
+            ctx.domain, ips, ctx.transport, ctx.cache, ctx.keys
+        )),
         ("pqc", lambda: collect_pqc(
             pqc_targets_for_apex(ctx.domain), ctx.probes, ctx.catalog["post_quantum"], ctx.cache
         )),
     ])
+    cves = [cve for row in (doc.get("internetdb") or []) for cve in (row.get("vulns") or [])]
+    if cves:
+        doc["cve_intel"] = enrich_cves(cves, ctx.transport, cache=ctx.cache, clock=ctx.clock)
+    else:
+        doc["cve_intel"] = {"status": "empty", "items": [], "kev_count": 0, "ransomware_kev_count": 0, "max_epss": None}
+    doc["exposure_score"] = compute_exposure_score(doc)
     _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "a"), lock)
     return _finish(doc, ctx.publisher)
 
@@ -321,6 +344,37 @@ def _merge_ssl_rsa(doc: dict, domain: str, cache=None) -> None:
     doc["ssl_diagnosis"]["rsa"] = rsa
 
 
+def _enrich_bc_extras(doc: dict, ctx: Ctx) -> None:
+    import re
+
+    model = ctx.limits.get("_model") or {}
+    findings = model.get("findings") or doc.get("findings") or []
+    cves: list[str] = []
+    cve_re = re.compile(r"\bCVE-\d{4}-\d{4,}\b", re.I)
+    for f in findings:
+        blob = " ".join([
+            str(f.get("id") or ""),
+            str(f.get("name") or ""),
+            " ".join(str(r) for r in (f.get("references") or [])),
+        ])
+        cves.extend(m.upper() for m in cve_re.findall(blob))
+    if cves:
+        doc["cve_intel"] = enrich_cves(cves, ctx.transport, cache=ctx.cache, clock=ctx.clock)
+    _st, txt_rows = _txt(ctx.resolver, ctx.domain)
+    mx_rows = _records(ctx.resolver, ctx.domain, "MX") or []
+    spf_rec = (doc.get("email") or {}).get("spf", {}).get("record", "")
+    doc["saas_footprint"] = detect_saas_footprint(txt_rows, mx_rows, spf_rec)
+    try:
+        from diff import compute_scan_diff
+
+        diff = compute_scan_diff(ctx.scan_dir)
+        if diff:
+            doc["scan_diff"] = diff
+    except Exception:
+        pass
+    doc["exposure_score"] = compute_exposure_score(doc)
+
+
 def run_phase_b(ctx: Ctx) -> dict:
     doc = _base("b", ctx.domain, ctx.profile or "standard")
     lock = threading.Lock()
@@ -370,6 +424,7 @@ def run_phase_b(ctx: Ctx) -> dict:
         ("pqc", pqc),
     ])
     _merge_ssl_rsa(doc, ctx.domain, cache=ctx.cache)
+    _enrich_bc_extras(doc, ctx)
     _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "b"), lock)
     return _finish(doc, ctx.publisher)
 
@@ -433,6 +488,7 @@ def run_phase_c(ctx: Ctx) -> dict:
         ("pqc", pqc),
     ])
     _merge_ssl_rsa(doc, ctx.domain, cache=ctx.cache)
+    _enrich_bc_extras(doc, ctx)
     _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "c"), lock)
     return _finish(doc, ctx.publisher)
 

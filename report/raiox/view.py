@@ -63,7 +63,22 @@ _SCRUB_PATTERNS = (
     (re.compile(r"\bcrt\.sh\b", re.I), "Certificate Transparency"),
     (re.compile(r"\bdnstwist\b", re.I), "análise estendida"),
     (re.compile(r"\bdata-wells\b", re.I), "catálogo histórico"),
-    (re.compile(r"\b(?:Nuclei|Nikto|ZAP|Safe Browsing|URLhaus|VirusTotal|AbuseIPDB)\b", re.I), "verificação automatizada"),
+    (
+        re.compile(
+            r"\b(?:CertSpotter|Team Cymru|Cymru|ransomware\.live|"
+            r"Hudson Rock|Cavalier|CISA KEV|FIRST EPSS|EPSS|endoflife\.date)\b",
+            re.I,
+        ),
+        "inteligência externa",
+    ),
+    (
+        re.compile(
+            r"\b(?:Nuclei|Nikto|ZAP|Safe Browsing|URLhaus|VirusTotal|AbuseIPDB|"
+            r"gitleaks|subzy|alterx|ssh-audit|cloud_enum|wafw00f|trufflehog|gowitness|chaos)\b",
+            re.I,
+        ),
+        "verificação automatizada",
+    ),
 )
 
 
@@ -85,6 +100,8 @@ MODULE_LABELS = {
     "internetdb": "Portas & CVEs (passivo)",
     "credentials": "Credenciais",
     "reputation": "Reputação & DNS",
+    "infra": "Infraestrutura & Domínio",
+    "threat_intel": "Inteligência de Ameaças",
     "pqc": "Pós-quântico",
     "summary": "Sumário",
     "certificates": "Diagnóstico TLS",
@@ -152,10 +169,15 @@ def email_posture_rows(doc: dict) -> list[tuple[str, str, str]]:
         listed = [row for row in dnsbl if row.get("listed")]
         dnsbl_state = "ALERTA" if listed else ("Limpo" if dnsbl else "-")
         dnsbl_detail = f"{len(listed)} listagem(ns)" if listed else f"{len(dnsbl)} checagem(ns) DNSBL limpas"
+        spf_det = f"Política: {dns.get('spf_policy') or '-'}" if dns.get("spf") == "present" else ""
+        dmarc_det = f"p={dns.get('dmarc_policy') or '-'}" if dns.get("dmarc") == "present" else ""
+        verdict = str(dns.get("spoof_verdict") or ("Vulnerável" if dns.get("spoofable") else "Protegido"))
         rows = [
-            ("SPF", "Presente" if dns.get("spf") == "present" else "Ausente", ""),
-            ("DMARC", "Presente" if dns.get("dmarc") == "present" else "Ausente", ""),
+            ("SPF", "Presente" if dns.get("spf") == "present" else "Ausente", spf_det),
+            ("DMARC", "Presente" if dns.get("dmarc") == "present" else "Ausente", dmarc_det),
+            ("Anti-Spoofing", verdict, ""),
             ("DNSSEC (DS)", "Presente" if dns.get("dnssec") else "Ausente", ""),
+            ("CAA", "Presente" if dns.get("caa_present") else "Ausente", ""),
             ("DNSBL", dnsbl_state, dnsbl_detail),
         ]
         for key, label in (
@@ -283,3 +305,71 @@ def app_title_label(app: dict) -> str:
             short = short[:57] + "..."
         return clean_report_text(f"→ {short}")
     return clean_report_text(title) or "-"
+
+
+def apex_posture_rows(doc: dict) -> list[tuple[str, str]]:
+    """Resumo da inspeção rápida do domínio principal (Fase A)."""
+    probe = doc.get("target_probe") or {}
+    if not probe or "headers_grade" not in probe:
+        return []
+    cookies = probe.get("cookies") or {}
+    cors = probe.get("cors") or {}
+    cookie_txt = (
+        f"{cookies.get('count', 0)} cookie(s) "
+        f"(sem Secure: {cookies.get('missing_secure', 0)}, sem HttpOnly: {cookies.get('missing_httponly', 0)})"
+        if cookies.get("count")
+        else "Nenhum cookie definido na página inicial"
+    )
+    cors_txt = "Permissivo (*)" if cors.get("permissive") else (cors.get("allow_origin") or "Restrito / não exposto")
+    cert_days = probe.get("cert_days_remaining")
+    cert_txt = f"{cert_days} dia(s) restantes" if isinstance(cert_days, int) else "-"
+    missing_h = probe.get("headers_missing") or []
+    hdr_val = f"Nota {probe.get('headers_grade', '-')}" + (f" (ausentes: {', '.join(missing_h)})" if missing_h else "")
+    return [
+        ("Cabeçalhos HTTP", hdr_val),
+        ("WAF / CDN", str(probe.get("waf_cdn") or "Não detectado nos cabeçalhos")),
+        ("Cookies", cookie_txt),
+        ("CORS", cors_txt),
+        ("Validade Certificado", cert_txt),
+        ("security.txt (RFC 9116)", "Presente" if probe.get("security_txt") else "Ausente"),
+    ]
+
+
+def scan_diff_rows(doc: dict) -> list[tuple[str, str]]:
+    """Resumo das mudanças em relação ao scan anterior para HTML/PDF."""
+    diff = doc.get("scan_diff") or {}
+    if not diff:
+        return []
+    rows = [
+        ("Scan anterior", str(diff.get("previous_scan_id") or "-")),
+        ("Novos subdomínios", str(len(diff.get("new_subdomains") or []))),
+        ("Subdomínios removidos", str(len(diff.get("removed_subdomains") or []))),
+        ("Novas portas abertas", str(len(diff.get("new_ports") or []))),
+        ("Novos serviços web", str(len(diff.get("new_web") or []))),
+        ("Novos achados", str(len(diff.get("new_findings") or []))),
+        ("Achados resolvidos", str(len(diff.get("resolved_findings") or []))),
+    ]
+    return rows
+
+
+def threat_intel_rows(doc: dict) -> list[tuple[str, str, str]]:
+    """Linhas (sinal, estado, detalhe) para ameaças externas (ransomware/stealers/ativos)."""
+    ti = doc.get("threat_intel") or {}
+    if not ti:
+        return []
+    ransom = ti.get("ransomware") or {}
+    stealers = ti.get("stealers") or {}
+    asset = ti.get("asset_intel") or {}
+    rows = []
+    if ransom:
+        r_state = f"{ransom.get('mentions', 0)} menção(ões)" if ransom.get("status") == "ok" else str(ransom.get("status") or "-")
+        rows.append(("Monitoramento de Ransomware", r_state, clean_report_text(ransom.get("detail") or "")))
+    if stealers:
+        emp = int(stealers.get("employees") or 0)
+        usr = int(stealers.get("users") or 0)
+        s_state = f"{emp} colab. / {usr} usuários" if stealers.get("status") == "ok" else str(stealers.get("status") or "-")
+        rows.append(("Logs de Infostealers", s_state, clean_report_text(stealers.get("detail") or "")))
+    if asset and asset.get("status") != "skipped":
+        a_state = f"{asset.get('total', 0)} registro(s)" if asset.get("status") == "ok" else str(asset.get("status") or "-")
+        rows.append(("Inteligência de Ativos Expostos", a_state, clean_report_text(asset.get("detail") or "")))
+    return rows
