@@ -11,6 +11,7 @@ from urllib.parse import quote
 
 from raiox.breaches import PUBLICATION_NOTE, BreachCatalog
 from raiox.dehashed import MENTIONS_LABEL, DehashedClient, DehashedResult
+from raiox.nemesiis import extract_http_signals
 from raiox.pqc import CERT_NOTE, blank_host, indicator_for
 from raiox.quick_intel import (
     analyze_apex_probe,
@@ -920,6 +921,7 @@ def collect_headers(urls, http_get, cache=None):
         headers = {str(key).lower(): str(value) for key, value in (got.get("headers") or {}).items()}
         present = {name: headers[name] for name in SECURITY_HEADERS if headers.get(name)}
         missing = [name for name in SECURITY_HEADERS if name not in present]
+        tech_headers = extract_http_signals(headers, got.get("set_cookies"), got.get("body_signals"))
         rows.append(
             {
                 "url": url,
@@ -927,6 +929,7 @@ def collect_headers(urls, http_get, cache=None):
                 "status_code": got.get("status_code"),
                 "present": present,
                 "missing": missing,
+                "tech_headers": tech_headers,
                 "detail": "" if got.get("status_code") else "GET não respondeu.",
             }
         )

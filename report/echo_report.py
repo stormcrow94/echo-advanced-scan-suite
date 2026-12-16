@@ -23,6 +23,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from diff import compute_scan_diff  # noqa: E402
 from eol import detect_eol_findings  # noqa: E402
 from i18n import t  # noqa: E402
+from raiox.nemesiis import assess_nemesiis_from_scan, detect_nemesiis_findings  # noqa: E402
 from viva_theme import font_file  # noqa: E402
 
 SCHEMA_VERSION = "1.0"
@@ -623,7 +624,7 @@ def build_model(scan: Path, lang: str, title: str | None, client: str | None,
 
     tls_assets, tls_findings = tls_assets_and_findings(scan, lang)
     eol_findings = detect_eol_findings(web, lang=lang, cache_dir=scan.parent / ".cache")
-    findings = (
+    base_findings = (
         nuclei_findings(scan)
         + nikto_findings(scan)
         + zap_findings(scan)
@@ -637,6 +638,8 @@ def build_model(scan: Path, lang: str, title: str | None, client: str | None,
         + trufflehog_findings(scan, lang)
         + eol_findings
     )
+    nemesiis = assess_nemesiis_from_scan(scan, web_assets=web, findings=base_findings, lang=lang)
+    findings = base_findings + detect_nemesiis_findings(nemesiis, lang=lang)
     findings.sort(key=lambda f: (SEV_RANK.get(f["severity"], 9), f["name"], f["target"]))
 
     sev = {s: 0 for s in SEVERITIES}
@@ -689,6 +692,7 @@ def build_model(scan: Path, lang: str, title: str | None, client: str | None,
             "findings_total": len(findings), "severity": sev, "risk_rating": risk,
         },
         "findings": findings,
+        "nemesiis": nemesiis,
         "assets": {"subdomains": subs, "dns": dns, "ports": ports, "ports_all_open_hosts": all_open,
                    "web": web, "tls": tls_assets},
         "urls": {"historical": hist, "crawled": crawl},

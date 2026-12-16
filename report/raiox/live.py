@@ -13,6 +13,7 @@ import urllib.request
 from urllib.parse import quote
 
 from raiox.http import USER_AGENT
+from raiox.nemesiis import scan_body_markers
 from raiox.pqc import (
     CERT_NOTE,
     blank_host,
@@ -145,6 +146,7 @@ class LiveProbes:
                     "final_url": resp.geturl() or url,
                     "headers": headers,
                     "set_cookies": set_cookies,
+                    "body_signals": scan_body_markers(snippet),
                     "title": title,
                     "error": "",
                 }
@@ -156,11 +158,20 @@ class LiveProbes:
                 "final_url": exc.geturl() or url,
                 "headers": headers,
                 "set_cookies": set_cookies or [],
+                "body_signals": [],
                 "title": "",
                 "error": "",
             }
         except Exception:
-            return {"status_code": None, "final_url": "", "headers": {}, "set_cookies": [], "title": "", "error": "falha"}
+            return {
+                "status_code": None,
+                "final_url": "",
+                "headers": {},
+                "set_cookies": [],
+                "body_signals": [],
+                "title": "",
+                "error": "falha",
+            }
 
     def well_known(self, domain: str) -> dict:
         out = {"security_txt_present": False, "robots_body": ""}

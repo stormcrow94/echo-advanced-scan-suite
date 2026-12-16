@@ -46,6 +46,7 @@ SOURCE_LABELS = {
     "nikto": "Servidor Web",
     "zap": "Aplicação Web",
     "tlsx": "TLS / Certificado",
+    "nemesiis": "Superfície / CVE",
 }
 
 HOST_SOURCE_LABELS = {
@@ -110,6 +111,7 @@ MODULE_LABELS = {
     "lookalikes": "Domínios parecidos",
     "findings": "Achados",
     "zap": "Aplicação Web",
+    "nemesiis": "Exposição NemesIIS",
     "conclusion": "Conclusão",
 }
 
@@ -373,3 +375,45 @@ def threat_intel_rows(doc: dict) -> list[tuple[str, str, str]]:
         a_state = f"{asset.get('total', 0)} registro(s)" if asset.get("status") == "ok" else str(asset.get("status") or "-")
         rows.append(("Inteligência de Ativos Expostos", a_state, clean_report_text(asset.get("detail") or "")))
     return rows
+
+
+_NEMESIIS_STATUS_META = {
+    "confirmed": ("Confirmada", "critical"),
+    "potential": ("Indícios de Exposição", "high"),
+    "inconclusive_waf": ("Inconclusiva (WAF/CDN)", "info"),
+    "not_detected": ("Não detectada", "info"),
+}
+_CONF_LABELS = {"high": "Alta", "medium": "Média", "low": "Baixa", "none": "-"}
+
+
+def nemesiis_view(doc: dict) -> dict | None:
+    """Formata o bloco de exposição à CVE-2026-142748 (NemesIIS) para HTML e PDF."""
+    nem = doc.get("nemesiis")
+    if not isinstance(nem, dict) or not nem:
+        return None
+    status = str(nem.get("status") or "not_detected")
+    conf = str(nem.get("confidence") or "none")
+    label, sev = _NEMESIIS_STATUS_META.get(status, ("Indefinido", "unknown"))
+    if status == "potential" and conf == "low":
+        label = "Superfície IIS (Baixa)"
+        sev = "info"
+    targets = []
+    for row in (nem.get("targets") or [])[:12]:
+        targets.append((
+            str(row.get("target") or row.get("host") or "-"),
+            _CONF_LABELS.get(str(row.get("confidence") or "none"), "-"),
+            ", ".join(str(s) for s in (row.get("signals") or [])) or "-",
+        ))
+    return {
+        "cve": str(nem.get("cve") or "CVE-2026-142748"),
+        "name": str(nem.get("name") or "NemesIIS"),
+        "status": status,
+        "status_label": label,
+        "severity": sev,
+        "confidence": _CONF_LABELS.get(conf, conf),
+        "summary": clean_report_text(nem.get("summary") or ""),
+        "limitation_note": clean_report_text(nem.get("limitation_note") or ""),
+        "recommendation": clean_report_text(nem.get("recommendation") or ""),
+        "targets": targets,
+        "waf_hosts": [str(h) for h in (nem.get("waf_shielded_hosts") or [])[:10]],
+    }

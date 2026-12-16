@@ -47,7 +47,7 @@ itself, module `detail`). Keys, enums and values coming from the tools stay the 
   "findings": [
     {
       "id": "git-config",                 // nuclei template id, "nikto-<id>", "zap-<pluginid>" or "echo-*"
-      "source": "nuclei",                 // nuclei | nikto | zap | tlsx | gitleaks | takeovers | ssh_audit | cloud | origin_bypass | sourcemaps | github_leaks | eol
+      "source": "nuclei",                 // nuclei | nikto | zap | tlsx | gitleaks | takeovers | ssh_audit | cloud | origin_bypass | sourcemaps | github_leaks | eol | nemesiis
       "severity": "medium",               // critical | high | medium | low | info | unknown
       "name": "Git Configuration - Detect",
       "target": "https://staging.example.com/.git/config",

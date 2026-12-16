@@ -27,6 +27,7 @@ from raiox.collect import (
 )
 from raiox.cve_intel import enrich_cves
 from raiox.io import PRODUCT, SCHEMA_NAME, SCHEMA_VERSION, Publisher
+from raiox.nemesiis import assess_nemesiis_from_phase_a, assess_nemesiis_from_scan
 from raiox.pqc import CERT_NOTE
 from raiox.quick_intel import (
     collect_infra_context,
@@ -193,6 +194,9 @@ def run_phase_a(ctx: Ctx) -> dict:
         doc["cve_intel"] = enrich_cves(cves, ctx.transport, cache=ctx.cache, clock=ctx.clock)
     else:
         doc["cve_intel"] = {"status": "empty", "items": [], "kev_count": 0, "ransomware_kev_count": 0, "max_epss": None}
+    nem = assess_nemesiis_from_phase_a(doc)
+    doc["nemesiis"] = nem
+    doc["modules"]["nemesiis"] = "ok" if nem["status"] in ("confirmed", "potential") else "empty"
     doc["exposure_score"] = compute_exposure_score(doc)
     _step(doc, "conclusion", ctx.publisher, lambda: _conclusion(ctx.catalog, "a"), lock)
     return _finish(doc, ctx.publisher)
@@ -372,6 +376,14 @@ def _enrich_bc_extras(doc: dict, ctx: Ctx) -> None:
             doc["scan_diff"] = diff
     except Exception:
         pass
+    nem = assess_nemesiis_from_scan(
+        ctx.scan_dir,
+        web_assets=(model.get("assets") or {}).get("web"),
+        http_headers=doc.get("http_headers"),
+        findings=findings,
+    )
+    doc["nemesiis"] = nem
+    doc["modules"]["nemesiis"] = "ok" if nem["status"] in ("confirmed", "potential") else "empty"
     doc["exposure_score"] = compute_exposure_score(doc)
 
 

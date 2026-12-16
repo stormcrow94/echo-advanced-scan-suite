@@ -14,6 +14,7 @@ from raiox.view import (
     clean_report_text,
     email_posture_rows,
     host_sources_label,
+    nemesiis_view,
     phase_label,
     pq_label,
     pqc_rows,
@@ -205,6 +206,29 @@ def render_raiox_pdf(doc: dict, path: Path) -> None:
         for risk in (exp.get("top_risks") or [])[:3]:
             story.append(P(f"• [{_e(sev_label(risk.get('severity')))}] {_e(risk.get('title'))}", small))
         story.append(Spacer(1, 2 * mm))
+
+    nv = nemesiis_view(doc)
+    if nv:
+        story.append(P(f"Alerta {nv['name']} ({nv['cve']})", h1))
+        if nv["status"] in ("confirmed", "potential"):
+            accent = SEV_BG.get(nv["severity"], MAGENTA)
+            story += [
+                callout(
+                    f"<b>[{_e(nv['status_label'])}]</b> {_e(nv['summary'])}<br/>"
+                    f"<i>{_e(nv['limitation_note'])}</i><br/>"
+                    f"<b>Próximo passo:</b> {_e(nv['recommendation'])}",
+                    accent,
+                ),
+                Spacer(1, 2 * mm),
+            ]
+            if nv["targets"]:
+                n_rows = [[P(_e(t), cell_mono), P(_e(c), cell), P(_e(s), cell)] for t, c, s in nv["targets"][:8]]
+                story += [
+                    tbl(["Ativo", "Confiança", "Indícios externos"], n_rows, [62 * mm, 24 * mm, cw - 86 * mm]),
+                    Spacer(1, 2 * mm),
+                ]
+        else:
+            story.append(P(f"<b>[{_e(nv['status_label'])}]</b> {_e(nv['summary'])}", small))
 
     # Superfície e Aplicações / InternetDB
     story.append(P("Superfície de Ataque & Exposição", h1))

@@ -13,6 +13,7 @@ from raiox.view import (
     email_posture_rows,
     host_sources_label,
     module_label,
+    nemesiis_view,
     phase_label,
     pq_label,
     pqc_rows,
@@ -288,6 +289,33 @@ def _email_headers_lookalikes_section(doc: dict, phase: str) -> str:
     return "\n".join(parts)
 
 
+def _nemesiis_section(doc: dict) -> str:
+    nv = nemesiis_view(doc)
+    if not nv:
+        return ""
+    badge = f'<span class="sev sev-{_e(nv["severity"])}">{_e(nv["status_label"])}</span>'
+    parts = [f'<h2>Alerta {_e(nv["name"])} ({_e(nv["cve"])})</h2>']
+    if nv["status"] in ("confirmed", "potential"):
+        parts.append(
+            f'<div class="cta-box">{badge} <strong>{_e(nv["summary"])}</strong><br>'
+            f'<span class="muted">{_e(nv["limitation_note"])}</span><br>'
+            f'<strong>Próximo passo:</strong> {_e(nv["recommendation"])}</div>'
+        )
+        if nv["targets"]:
+            t_rows = [[f'<code>{_e(t)}</code>', _e(c), _e(s)] for t, c, s in nv["targets"]]
+            parts.append(_table(["Ativo", "Confiança", "Indícios externos"], t_rows))
+    elif nv["status"] == "inconclusive_waf":
+        waf_list = ", ".join(f"<code>{_e(h)}</code>" for h in nv["waf_hosts"])
+        parts.append(
+            f'<div class="cta-box">{badge} <strong>{_e(nv["summary"])}</strong>'
+            + (f"<br>Hosts protegidos por WAF/CDN: {waf_list}" if waf_list else "")
+            + f'<br><span class="muted">{_e(nv["limitation_note"])}</span></div>'
+        )
+    else:
+        parts.append(f'<p class="muted">{badge} {_e(nv["summary"])}</p>')
+    return "\n".join(parts)
+
+
 def render_html(doc: dict) -> str:
     domain = _e(doc.get("domain") or "")
     phase_raw = str(doc.get("phase") or "").lower()
@@ -400,6 +428,7 @@ footer {{ margin-top: 32px; padding-top: 16px; border-top: 1px solid #dbe2f0; fo
 <main>
 <section class="kpis">{kpis}</section>
 {score_html}
+{_nemesiis_section(doc)}
 <h2>Módulos Executados</h2>
 <ul class="mods">{chips}</ul>
 {_surface_section(doc, phase_raw)}
