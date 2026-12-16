@@ -309,65 +309,6 @@ def _finalize_assessment(
     }
 
 
-def _apply_disclosure_items(bucket: dict, items: list[str]) -> None:
-    for item in items or []:
-        raw = str(item or "").strip()
-        if not raw:
-            continue
-        low = raw.lower()
-        if low.startswith("server:"):
-            val = raw.split(":", 1)[1].strip()
-            m = _IIS_VER_RE.search(val)
-            if m:
-                bucket["has_iis"] = True
-                bucket["iis_version"] = bucket["iis_version"] or m.group(1)
-                _add_signal(bucket, f"Server: Microsoft-IIS/{m.group(1)}")
-            elif _IIS_TOKEN_RE.search(val):
-                bucket["has_iis"] = True
-                _add_signal(bucket, f"Server: {val[:60]}")
-        elif low.startswith("x-aspnet-version:"):
-            val = raw.split(":", 1)[1].strip()
-            m_asp = _ASPNET_VER_RE.search(val)
-            bucket["has_classic_aspnet"] = True
-            bucket["aspnet_version"] = bucket["aspnet_version"] or (m_asp.group(1) if m_asp else val[:40])
-            _add_signal(bucket, f"X-AspNet-Version: {bucket['aspnet_version']}")
-        elif low.startswith("x-powered-by:") and _is_classic_aspnet(raw):
-            bucket["has_classic_aspnet"] = True
-            _add_signal(bucket, raw[:80])
-
-
-def assess_nemesiis_from_phase_a(doc: dict, lang: str = "pt-BR") -> dict:
-    """Avalia sinais de exposição à NemesIIS a partir do documento da Fase A."""
-    buckets: dict[str, dict] = {}
-    probe = doc.get("target_probe") or {}
-    probe_url = str(probe.get("final_url") or probe.get("url") or "")
-    host = _host_of(probe_url) or str(doc.get("domain") or "").lower()
-    if host:
-        b = _new_target_bucket(probe_url or f"https://{host}/", host)
-        b["waf_cdn"] = str(probe.get("waf_cdn") or "")
-        _apply_disclosure_items(b, probe.get("tech_disclosure") or [])
-        for sig in probe.get("aspnet_signals") or []:
-            bucket_sig = str(sig).strip()
-            if not bucket_sig:
-                continue
-            if "iis" in bucket_sig.lower():
-                b["has_iis"] = True
-            if any(tok in bucket_sig.lower() for tok in ("asp.net", "viewstate", ".aspx", ".axd", "x-aspnet")):
-                b["has_classic_aspnet"] = True
-            _add_signal(b, bucket_sig)
-        buckets[host] = b
-
-    cve_hosts: set[str] = set()
-    for row in doc.get("internetdb") or []:
-        vulns = [str(v).upper() for v in (row.get("vulns") or [])]
-        if NEMESIIS_CVE in vulns:
-            for h in row.get("hostnames") or [row.get("ip") or ""]:
-                if h:
-                    cve_hosts.add(str(h).lower())
-
-    return _finalize_assessment(buckets, cve_hosts=cve_hosts, lang=lang)
-
-
 def _collect_aspx_endpoints(scan_dir: Path) -> dict[str, list[str]]:
     by_host: dict[str, list[str]] = {}
     for rel in (Path("urls.txt"), Path("urls") / "crawl.txt"):

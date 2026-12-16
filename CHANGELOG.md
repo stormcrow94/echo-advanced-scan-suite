@@ -6,8 +6,8 @@ Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Change
 
 ### Adicionado
 - **Detector de exposição externa à `CVE-2026-142748` (NemesIIS)** (`report/raiox/nemesiis.py`):
-  - Identifica sinais externos não intrusivos de Microsoft IIS e ASP.NET clássico (`Server: Microsoft-IIS/*`, `X-AspNet-Version`, `X-Powered-By: ASP.NET`, cookie `ASP.NET_SessionId`, marcadores `__VIEWSTATE`/`.aspx`, rotas `.aspx`/`.ashx`/`.asmx`/`.axd` e eventuais CVEs reportadas) em todas as fases do Raio-X (A, B e C) e no `echo_report.py`.
-  - Classifica o resultado de forma honesta (`confirmed` | `potential` com confiança `medium`/`low` | `inconclusive_waf` | `not_detected`), expondo `vulnerable_indication`, `requires_host_validation` e `limitation_note` nos JSONs (`docs/schemas/raio-x-fase-{a,b,c}-1.0.schema.json`), além de alerta dedicado no HTML e PDF do Raio-X (`report/raiox/view.py`, `report/raiox/htmlreport.py`, `report/raiox/pdfreport.py`) e achado estruturado no `echo_report.py`.
+  - Identifica sinais externos não intrusivos de Microsoft IIS e ASP.NET clássico (`Server: Microsoft-IIS/*`, `X-AspNet-Version`, `X-Powered-By: ASP.NET`, cookie `ASP.NET_SessionId`, marcadores `__VIEWSTATE`/`.aspx`, rotas `.aspx`/`.ashx`/`.asmx`/`.axd` e eventuais CVEs reportadas) a partir do perfil `presales` (Fases B e C do Raio-X + `echo_report.py`; não executa no `quick`/Fase A).
+  - Classifica o resultado de forma honesta (`confirmed` | `potential` com confiança `medium`/`low` | `inconclusive_waf` | `not_detected`), expondo `vulnerable_indication`, `requires_host_validation` e `limitation_note` nos JSONs (`docs/schemas/raio-x-fase-{b,c}-1.0.schema.json`), além de alerta dedicado no HTML e PDF do Raio-X (`report/raiox/view.py`, `report/raiox/htmlreport.py`, `report/raiox/pdfreport.py`) e achado estruturado no `echo_report.py`.
 
 ## [2026.12.2] - 2026-12-09 (branch `echo2.0`)
 

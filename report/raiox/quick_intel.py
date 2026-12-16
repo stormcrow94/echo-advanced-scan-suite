@@ -6,8 +6,6 @@ import json
 from datetime import datetime, timezone
 from urllib.parse import quote
 
-from raiox.nemesiis import extract_http_signals
-
 SECURITY_HEADERS = (
     "strict-transport-security",
     "content-security-policy",
@@ -222,7 +220,6 @@ def analyze_apex_probe(
         if val:
             tech_hints.append(f"{key}: {val[:80]}")
 
-    http_sig = extract_http_signals(headers, set_cookies, got.get("body_signals"))
     wk = well_known or {}
     sec_txt = bool(wk.get("security_txt_present"))
     robots_paths = _parse_robots_sensitive(str(wk.get("robots_body") or ""))
@@ -244,7 +241,6 @@ def analyze_apex_probe(
         },
         "waf_cdn": detect_waf_cdn(headers),
         "tech_disclosure": tech_hints,
-        "aspnet_signals": http_sig["signals"],
         "security_txt": sec_txt,
         "robots_sensitive_paths": robots_paths,
         "cert_not_after": str(cert.get("not_after") or ""),

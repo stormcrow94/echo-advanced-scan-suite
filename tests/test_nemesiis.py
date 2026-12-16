@@ -57,7 +57,7 @@ class NemesiisTest(unittest.TestCase):
         self.assertEqual(waf_sig["waf_cdn"], "Cloudflare")
         self.assertFalse(waf_sig["has_iis"])
 
-    def test_phase_a_iis_aspnet_exposure_and_waf_inconclusive(self):
+    def test_phase_a_skips_nemesiis_and_waf_inconclusive_in_scan(self):
         class IisProbes(raiox_helpers.FakeProbes):
             def http_get(self, url):
                 self.http_calls.append(url)
@@ -93,65 +93,23 @@ class NemesiisTest(unittest.TestCase):
             )
             doc = run_phase_a(ctx)
             raiox_helpers.validate(doc, "raio-x-fase-a-1.0.schema.json")
-            nem = doc["nemesiis"]
-            self.assertEqual(nem["cve"], NEMESIIS_CVE)
-            self.assertEqual(nem["status"], "potential")
-            self.assertEqual(nem["confidence"], "medium")
-            self.assertTrue(nem["vulnerable_indication"])
-            self.assertTrue(nem["requires_host_validation"])
-            self.assertEqual(doc["modules"]["nemesiis"], "ok")
-            self.assertTrue(any("NemesIIS" in r["title"] for r in doc["exposure_score"]["top_risks"]))
-
+            self.assertNotIn("nemesiis", doc)
+            self.assertNotIn("nemesiis", doc["modules"])
             html = render_html(doc)
-            self.assertIn("Alerta NemesIIS (CVE-2026-142748)", html)
-            self.assertIn("Microsoft-IIS/10.0", html)
-            for tool in FORBIDDEN_TOOL_NAMES:
-                self.assertNotRegex(html, rf"\b{re.escape(tool)}\b")
-            pdf = tmp_path / "raiox-a.pdf"
-            render_raiox_pdf(doc, pdf)
-            self.assertTrue(pdf.read_bytes().startswith(b"%PDF"))
+            self.assertNotIn("Alerta NemesIIS", html)
 
-        class WafProbes(raiox_helpers.FakeProbes):
-            def http_get(self, url):
-                self.http_calls.append(url)
-                return {
-                    "status_code": 200,
-                    "final_url": url,
-                    "headers": {"server": "cloudflare", "cf-ray": "999"},
-                    "error": "",
-                }
-
-        with tempfile.TemporaryDirectory() as tmp:
-            tmp_path = Path(tmp)
-            scan = tmp_path / "scan"
-            scan.mkdir()
-            routes = [
-                spec for spec in raiox_helpers.phase_a_routes()
-                if "internetdb" not in spec["match"]
-            ] + [{
-                "method": "GET",
-                "match": "internetdb.shodan.io",
-                "status": 200,
-                "body": {"ports": [443], "vulns": [], "hostnames": ["example.com"], "tags": []},
-            }]
-            ctx = Ctx(
-                domain="example.com",
-                scan_dir=scan,
-                cache=DomainCache(tmp_path / "cache", "example.com", ttl_hours=24, clock=raiox_helpers.clock),
-                transport=raiox_helpers.MapTransport(routes),
-                resolver=raiox_helpers.phase_a_resolver(),
-                probes=WafProbes(),
-                catalog=load_catalog(),
-                publisher=publisher_for(scan, "a", clock=raiox_helpers.clock),
-                keys={"dehashed": raiox_helpers.SECRET_KEY},
-                profile="quick",
-                clock=raiox_helpers.clock,
+            waf_only = assess_nemesiis_from_scan(
+                scan,
+                web_assets=[{"url": "https://cdn.example.com", "webserver": "cloudflare", "cdn": "Cloudflare"}],
+                http_headers=[{
+                    "url": "https://example.com/",
+                    "final_url": "https://example.com/",
+                    "tech_headers": extract_http_signals({"server": "cloudflare", "cf-ray": "999"}),
+                }],
             )
-            doc = run_phase_a(ctx)
-            raiox_helpers.validate(doc, "raio-x-fase-a-1.0.schema.json")
-            self.assertEqual(doc["nemesiis"]["status"], "inconclusive_waf")
-            self.assertFalse(doc["nemesiis"]["vulnerable_indication"])
-            self.assertEqual(doc["modules"]["nemesiis"], "empty")
+            self.assertEqual(waf_only["status"], "inconclusive_waf")
+            self.assertFalse(waf_only["vulnerable_indication"])
+            self.assertIn("example.com", waf_only["waf_shielded_hosts"])
 
     def test_scan_phase_b_and_echo_report_nemesiis_findings(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -223,12 +181,19 @@ class NemesiisTest(unittest.TestCase):
             )
             doc_b = run_phase_b(ctx)
             raiox_helpers.validate(doc_b, "raio-x-fase-b-1.0.schema.json")
+            self.assertEqual(doc_b["nemesiis"]["cve"], NEMESIIS_CVE)
             self.assertEqual(doc_b["nemesiis"]["status"], "potential")
             self.assertEqual(doc_b["modules"]["nemesiis"], "ok")
+            self.assertTrue(any("NemesIIS" in r["title"] for r in doc_b["exposure_score"]["top_risks"]))
             self.assertTrue(any(f["source"] == "nemesiis" for f in doc_b["findings_preview"]["visible"]))
             html_b = render_html(doc_b)
+            self.assertIn("Alerta NemesIIS (CVE-2026-142748)", html_b)
+            self.assertIn("Microsoft-IIS/10.0", html_b)
             for tool in FORBIDDEN_TOOL_NAMES:
                 self.assertNotRegex(html_b, rf"\b{re.escape(tool)}\b")
+            pdf_b = Path(tmp) / "raiox-b.pdf"
+            render_raiox_pdf(doc_b, pdf_b)
+            self.assertTrue(pdf_b.read_bytes().startswith(b"%PDF"))
 
     def test_confirmed_cve_and_clean_nginx_scan(self):
         with tempfile.TemporaryDirectory() as tmp:

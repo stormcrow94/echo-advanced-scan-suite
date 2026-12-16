@@ -49,25 +49,6 @@
     "infra": {"type": "object"},
     "threat_intel": {"type": "object"},
     "cve_intel": {"type": "object"},
-    "nemesiis": {
-      "type": "object",
-      "required": ["cve", "name", "status", "vulnerable_indication", "confidence", "requires_host_validation", "summary"],
-      "properties": {
-        "cve": {"type": "string"},
-        "name": {"type": "string"},
-        "kev": {"type": "boolean"},
-        "status": {"enum": ["confirmed", "potential", "inconclusive_waf", "not_detected"]},
-        "vulnerable_indication": {"type": "boolean"},
-        "confidence": {"enum": ["high", "medium", "low", "none"]},
-        "requires_host_validation": {"type": "boolean"},
-        "summary": {"type": "string"},
-        "limitation_note": {"type": "string"},
-        "recommendation": {"type": "string"},
-        "signals": {"type": "array", "items": {"type": "string"}},
-        "waf_shielded_hosts": {"type": "array", "items": {"type": "string"}},
-        "targets": {"type": "array"}
-      }
-    },
     "exposure_score": {"type": "object"},
     "post_quantum": {"type": "object"},
     "conclusion": {"type": "object"}
