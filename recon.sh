@@ -883,6 +883,8 @@ if should_run nuclei nuclei; then
             mod_end nuclei failed "erro do nuclei: $(grep -m1 -E 'FTL|Could not' "$OUT/vulns/nuclei.err" | cut -c1-160)"
         elif [[ $rc -eq 124 ]]; then
             mod_end nuclei ok "$n achados (timeout de ${NUCLEI_TIMEOUT_MIN} min atingido)"
+        elif [[ $rc -ne 0 ]] || grep -qE '^(SIG[A-Z]+:|panic:|fatal error:)' "$OUT/vulns/nuclei.err" 2>/dev/null; then
+            mod_end nuclei failed "nuclei falhou (exit ${rc}): $(head -n1 "$OUT/vulns/nuclei.err" 2>/dev/null | cut -c1-140)"
         else
             mod_end nuclei ok "$n achados"
         fi

@@ -8,6 +8,23 @@ COPY go.mod ./
 COPY api/ ./api/
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/api-server ./api
 
+# ---- Etapa 1b: compila nuclei sem bytedance/sonic (-tags gofuzz) ----
+# O binário oficial usa bytedance/sonic no amd64, que assume PCLMULQDQ quando
+# SSE está presente e dispara SIGILL em CPUs Xeon Nehalem (ex.: E5504).
+# `-tags gofuzz` seleciona o fallback oficial em Go puro (goccy/go-json).
+FROM golang:1.26-bookworm AS nuclei-build
+ARG TARGETARCH
+COPY scripts/versions.env /src/versions.env
+RUN set -eu; \
+    . /src/versions.env; \
+    arch="${TARGETARCH:-$(go env GOARCH)}"; \
+    mkdir -p /out; \
+    CGO_ENABLED=0 GOARCH="${arch}" go install -tags gofuzz -trimpath -ldflags="-s -w" \
+        "github.com/projectdiscovery/nuclei/v3/cmd/nuclei@v${NUCLEI_VERSION}"; \
+    bin="$(go env GOPATH)/bin/nuclei"; \
+    [ -f "$bin" ] || bin="$(go env GOPATH)/bin/linux_${arch}/nuclei"; \
+    cp "$bin" /out/nuclei
+
 # ---- Etapa 2: OpenSSL 3.5 só como CLI (a libssl do Ubuntu continua 3.0) ----
 FROM ubuntu:24.04 AS openssl-build
 ENV DEBIAN_FRONTEND=noninteractive
@@ -37,6 +54,9 @@ COPY scripts/ /app/scripts/
 RUN SKIP_TEMPLATES=1 OPT_DIR=/opt/echo /app/scripts/install.sh \
     && chmod -R a+rX /opt/echo \
     && apt-get clean && rm -rf /var/lib/apt/lists/* /root/.cache
+
+COPY --from=nuclei-build /out/nuclei /usr/local/bin/nuclei
+RUN chmod 0755 /usr/local/bin/nuclei
 
 # Usuário sem privilégios (a imagem ubuntu:24.04 já traz o usuário "ubuntu" com UID 1000)
 RUN (userdel -r ubuntu 2>/dev/null || true) && useradd -m -u 1000 recon \
