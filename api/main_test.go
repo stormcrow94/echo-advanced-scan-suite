@@ -354,3 +354,69 @@ func TestRaioXEndpoint(t *testing.T) {
 		t.Fatalf("body: %s", rr.Body.String())
 	}
 }
+
+func TestSkipDehashedFlagAndValidation(t *testing.T) {
+	root := t.TempDir()
+	outDir := filepath.Join(root, "out")
+	if err := os.Mkdir(outDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	probe := filepath.Join(root, "probe.txt")
+	script := filepath.Join(root, "fake-recon.sh")
+	scriptSrc := "#!/bin/sh\necho \"$*\" > \"$PROBE_LOG\"\nexit 0\n"
+	if err := os.WriteFile(script, []byte(scriptSrc), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := &server{
+		cfg:     config{OutputDir: outDir, Token: "s3cret", MaxConcurrent: 2, ReconScript: script},
+		running: map[string]*exec.Cmd{},
+	}
+	h := s.routes()
+
+	// Invalid type for skip_dehashed must return 400.
+	req := httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","skip_dehashed":"yes"}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr := httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 for non-bool skip_dehashed, got %d: %s", rr.Code, rr.Body.String())
+	}
+
+	readProbe := func() string {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			if raw, err := os.ReadFile(probe); err == nil && len(raw) > 0 {
+				return string(raw)
+			}
+			time.Sleep(20 * time.Millisecond)
+		}
+		t.Fatal("probe log not written")
+		return ""
+	}
+
+	t.Setenv("PROBE_LOG", probe)
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"example.com","profile":"quick","skip_dehashed":true}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if got := readProbe(); !strings.Contains(got, "--skip-dehashed") {
+		t.Fatalf("expected --skip-dehashed in child args, got %q", got)
+	}
+
+	// Without skip_dehashed, --skip-dehashed must not be forwarded.
+	_ = os.Remove(probe)
+	req = httptest.NewRequest(http.MethodPost, "/api/scans", strings.NewReader(`{"domain":"other.example","profile":"quick"}`))
+	req.Header.Set("Authorization", "Bearer s3cret")
+	rr = httptest.NewRecorder()
+	h.ServeHTTP(rr, req)
+	if rr.Code != http.StatusAccepted {
+		t.Fatalf("expected 202, got %d: %s", rr.Code, rr.Body.String())
+	}
+	if got := readProbe(); strings.Contains(got, "--skip-dehashed") {
+		t.Fatalf("did not expect --skip-dehashed in child args, got %q", got)
+	}
+}

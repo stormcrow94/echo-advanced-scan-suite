@@ -181,6 +181,7 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 | `--ports LISTA` | `ECHO_CRITICAL_PORTS` no `presales` | Lista explícita de portas para o naabu (ex.: `80,443,8080`) |
 | `--max-minutes N` | `60` (`5` `quick`, `10` `presales`) | Orçamento de tempo; ao estourar, os módulos restantes são pulados |
 | `--raio-x` | `auto` | `quick` (fase A), `initial` (fase B), `full` (fase C) ou `off`. `auto` segue o perfil |
+| `--skip-dehashed` | desligado (`ECHO_SKIP_DEHASHED=1`) | Ignora a consulta ao DeHashed no Raio-X sem desligar o restante da análise |
 | `--zap` | desligado | Habilita ZAP baseline (perfil deep) |
 | `--dry-run` | — | Mostra o plano e as dependências, sem enviar tráfego |
 | `--check-deps` | — | Verifica as ferramentas e sai |
@@ -229,7 +230,7 @@ docker run --rm -p 127.0.0.1:8080:8080 -e ECHO_API_TOKEN="$(openssl rand -hex 24
 | Método e caminho | Descrição |
 |---|---|
 | `GET /api/health` | Saúde + número de scans em execução (sem autenticação) |
-| `POST /api/scans` | Inicia um scan. Corpo: `{"domain":"example.com","profile":"presales","report_lang":"both","format":"both","client":"…","author":"…","title":"…"}` (`profile`: `quick\|passive\|presales\|standard\|deep`, `raio_x` opcional; só `domain` é obrigatório). Retorna `202` com `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
+| `POST /api/scans` | Inicia um scan. Corpo: `{"domain":"example.com","profile":"presales","report_lang":"both","format":"both","skip_dehashed":false,"client":"…","author":"…","title":"…"}` (`profile`: `quick\|passive\|presales\|standard\|deep`, `raio_x` e `skip_dehashed` opcionais; só `domain` é obrigatório). Retorna `202` com `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
 | `GET /api/scans` | Lista os IDs de scan |
 | `GET /api/scans/{id}` | Em execução: status + progresso dos módulos. Finalizado: resultado JSON completo (subdomains, hosts, urls, js, vulns, nikto, zap, report_files) |
 | `GET /api/scans/{id}/report?format=pdf\|json&lang=en\|pt-BR` | Baixa o relatório gerado |

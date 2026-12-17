@@ -181,6 +181,7 @@ docker run --rm -e TZ=America/Sao_Paulo -v "$PWD/output:/app/output" -v "$PWD/lo
 | `--ports LIST` | `ECHO_CRITICAL_PORTS` on `presales` | Explicit comma-separated port list for naabu (e.g. `80,443,8080`) |
 | `--max-minutes N` | `60` (`5` `quick`, `10` `presales`) | Time budget; remaining modules are skipped once exceeded |
 | `--raio-x` | `auto` | `quick` (phase A), `initial` (phase B), `full` (phase C) or `off`. `auto` follows the profile |
+| `--skip-dehashed` | off (`ECHO_SKIP_DEHASHED=1`) | Skip the DeHashed lookup in Raio-X without disabling the rest of the Raio-X analysis |
 | `--zap` | off | Enable ZAP baseline (deep profile) |
 | `--dry-run` | — | Print the plan and dependency check, send no traffic |
 | `--check-deps` | — | Check installed tools and exit |
@@ -229,7 +230,7 @@ docker run --rm -p 127.0.0.1:8080:8080 -e ECHO_API_TOKEN="$(openssl rand -hex 24
 | Method & path | Description |
 |---|---|
 | `GET /api/health` | Liveness + number of running scans (no auth) |
-| `POST /api/scans` | Start a scan. Body: `{"domain":"example.com","profile":"presales","report_lang":"both","format":"both","client":"…","author":"…","title":"…"}` (`profile`: `quick\|passive\|presales\|standard\|deep`, optional `raio_x`; only `domain` is required). Returns `202` with `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
+| `POST /api/scans` | Start a scan. Body: `{"domain":"example.com","profile":"presales","report_lang":"both","format":"both","skip_dehashed":false,"client":"…","author":"…","title":"…"}` (`profile`: `quick\|passive\|presales\|standard\|deep`, optional `raio_x` and `skip_dehashed`; only `domain` is required). Returns `202` with `{"id":"recon-example.com-2026-11-25-120000","status":"running"}` |
 | `GET /api/scans` | List scan IDs |
 | `GET /api/scans/{id}` | While running: status + module progress. When finished: full JSON result (subdomains, hosts, urls, js, vulns, nikto, zap, report_files) |
 | `GET /api/scans/{id}/report?format=pdf\|json&lang=en\|pt-BR` | Download the generated report |

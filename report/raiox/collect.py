@@ -652,15 +652,16 @@ def _vip_triage(entries, extra_emails, extra_tokens):
     return vips, triage
 
 
-def collect_credentials(domain, transport, cache, api_key, phase, clock, extra_emails=(), extra_tokens=()):
-    client = DehashedClient(transport, cache, api_key=api_key, clock=clock)
-    result = client.search_domain(domain)
+def collect_credentials(domain, transport, cache, api_key, phase, clock, extra_emails=(), extra_tokens=(), skip_dehashed=False):
+    effective_key = "" if skip_dehashed else api_key
+    client = DehashedClient(transport, cache, api_key=effective_key, clock=clock)
+    result = client.search_domain(domain, skip=skip_dehashed)
     catalog = None
     if phase in ("b", "c"):
         catalog = BreachCatalog(
             Path(cache.dir).parent / "catalog",
             transport,
-            api_key=api_key or "",
+            api_key=effective_key or "",
             clock=clock,
         )
     return credential_view(result, phase, domain, extra_emails, extra_tokens, catalog)

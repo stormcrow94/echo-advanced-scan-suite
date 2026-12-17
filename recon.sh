@@ -87,6 +87,7 @@ Relatório:
       --raio-x FASE          auto | quick | initial | full | off  (padrão: auto)
                              auto: quick→A, presales/standard→B, deep→C, passive→off
                              --report é atalho da mesma opção e não troca o --format
+      --skip-dehashed        Ignora a consulta ao DeHashed no Raio-X (ou ECHO_SKIP_DEHASHED=1)
       --report-dir DIR       Onde gravar os relatórios (padrão: <scan>/report)
       --report-title TEXTO   Título personalizado
       --client NOME          Nome do cliente / organização
@@ -149,6 +150,8 @@ else
     MAX_SCAN_MINUTES=60
 fi
 RAIOX_PHASE="${ECHO_RAIOX:-auto}"
+SKIP_DEHASHED="${ECHO_SKIP_DEHASHED:-false}"
+case "${SKIP_DEHASHED,,}" in 1|true|yes|on) SKIP_DEHASHED=true ;; *) SKIP_DEHASHED=false ;; esac
 NIKTO_MAX_HOSTS="${NIKTO_MAX_HOSTS:-5}"
 ZAP_MAX_HOSTS="${ZAP_MAX_HOSTS:-3}"
 ZAP_BASELINE_ENABLED="${ZAP_BASELINE_ENABLED:-false}"
@@ -188,6 +191,7 @@ while [[ $# -gt 0 ]]; do
         --ports)          need_arg "$1" "${2:-}"; PORTS_LIST="$2"; shift 2 ;;
         --max-minutes)    need_arg "$1" "${2:-}"; MAX_SCAN_MINUTES="$2"; MAX_MINUTES_EXPLICIT=true; shift 2 ;;
         --raio-x|--report) need_arg "$1" "${2:-}"; RAIOX_PHASE="$2"; shift 2 ;;
+        --skip-dehashed)  SKIP_DEHASHED=true; shift ;;
         --zap)            ZAP_BASELINE_ENABLED=true; shift ;;
         --dry-run)        DRY_RUN=true; shift ;;
         --check-deps)     ACTION="check"; shift ;;
@@ -335,7 +339,9 @@ if [[ "$DRY_RUN" == "true" ]]; then
     printf '  Módulos:   '; for m in "${ALL_MODULES[@]}"; do enabled "$m" && printf ' %s' "$m"; done; echo
     echo "  Saída:      ${OUTPUT_ROOT}/recon-${DOMAIN}-<data>-<hora>/"
     echo "  Relatório:  formato=${REPORT_FORMAT} idioma=${REPORT_LANG}"
-    echo "  Raio-X:     ${RESOLVED_RAIOX}"
+    raiox_desc="${RESOLVED_RAIOX}"
+    [[ "$SKIP_DEHASHED" == "true" ]] && raiox_desc="${raiox_desc} (skip-dehashed)"
+    echo "  Raio-X:     ${raiox_desc}"
     check_deps || true
     exit 0
 fi
@@ -443,13 +449,16 @@ should_run() {
 run_raiox() {
     local letter="$1"
     [[ "$letter" == "off" ]] && return 0
-    python3 "${SCRIPT_DIR}/report/raiox_cli.py" \
-        --phase "$letter" \
-        --domain "$DOMAIN" \
-        --scan-dir "$OUT" \
-        --cache-dir "${ECHO_CACHE_DIR:-${OUTPUT_ROOT}/.cache}" \
-        --catalog "${SCRIPT_DIR}/report/viva_catalog.json" \
+    local raiox_args=(
+        --phase "$letter"
+        --domain "$DOMAIN"
+        --scan-dir "$OUT"
+        --cache-dir "${ECHO_CACHE_DIR:-${OUTPUT_ROOT}/.cache}"
+        --catalog "${SCRIPT_DIR}/report/viva_catalog.json"
         --profile "$PROFILE"
+    )
+    [[ "$SKIP_DEHASHED" == "true" ]] && raiox_args+=(--skip-dehashed)
+    python3 "${SCRIPT_DIR}/report/raiox_cli.py" "${raiox_args[@]}"
 }
 
 # Fase A (perfil quick): o JSON é republicado a cada módulo, com status running.

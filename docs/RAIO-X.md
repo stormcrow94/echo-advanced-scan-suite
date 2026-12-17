@@ -94,7 +94,7 @@ As fases B e C não repetem as buscas do DeHashed. O cache das buscas fica em `o
    Se as duas voltarem 400 — ou se `email:@domínio` responder 200 com `total: 0` enquanto a consulta `domain:` traz e-mails `@domínio` —, o número principal passa a ser os e-mails `@domínio` filtrados da página do `domain:`, contados no cliente, com `basis: domain_filtered`. O `detail` inclui o corpo do erro da API quando aplicável. Não há terceira busca.
 2. Menções: `query` `domain:domínio`, sem curinga. O total vai em `credentials.mentions`, com o rótulo "registros que citam o domínio". Essa busca também conta combolists e registros que só citam o site, então o número fica inflado e não é a contagem de credenciais.
 
-As duas respostas ficam no mesmo cache do domínio. Erros 401, 403 (sem crédito) e 429 na busca de e-mail marcam o módulo `failed` e não gravam cache. Se só a busca `domain:` falha, a de e-mail permanece em cache e a próxima execução tenta de novo só a que faltou. Sem `DEHASHED_API_KEY`, fica `skipped`. A chave não vai para log, exceção, cache nem JSON. Senha e hash não são armazenados; a senha sai mascarada.
+As duas respostas ficam no mesmo cache do domínio. Erros 401, 403 (sem crédito) e 429 na busca de e-mail marcam o módulo `failed` e não gravam cache. Se só a busca `domain:` falha, a de e-mail permanece em cache e a próxima execução tenta de novo só a que faltou. Sem `DEHASHED_API_KEY` — ou ao passar `--skip-dehashed` / `ECHO_SKIP_DEHASHED=1` (na API: `"skip_dehashed": true` em `POST /api/scans`) —, o módulo fica `skipped` sem consultar o DeHashed e sem desligar o restante do Raio-X. A chave não vai para log, exceção, cache nem JSON. Senha e hash não são armazenados; a senha sai mascarada.
 
 ### Datas dos vazamentos
 

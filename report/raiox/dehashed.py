@@ -208,7 +208,18 @@ class DehashedClient:
             "basis": "email",
         }, "", 200
 
-    def search_domain(self, domain: str) -> DehashedResult:
+    def search_domain(self, domain: str, skip: bool = False) -> DehashedResult:
+        if skip:
+            return DehashedResult(
+                status="skipped",
+                detail="Consulta à base de credenciais ignorada para este scan.",
+                total=None,
+                unique_emails=None,
+                balance=None,
+                cached=False,
+                requests=0,
+                mentions_detail="Não consultado.",
+            )
         key = self._key()
         if not key:
             return DehashedResult(

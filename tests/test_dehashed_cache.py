@@ -204,6 +204,44 @@ class DehashedCacheTest(unittest.TestCase):
         self.assertEqual(mask_password("ab"), "**")
         self.assertEqual(mask_password("abc"), "a*c")
 
+    def test_skip_flag_bypasses_dehashed_even_with_key_and_cache(self):
+        first = self._client().search_domain("example.com")
+        self.assertEqual(first.requests, 2)
+        before = len(self.transport.calls)
+        skipped = self._client().search_domain("example.com", skip=True)
+        self.assertEqual(skipped.status, "skipped")
+        self.assertEqual(skipped.requests, 0)
+        self.assertFalse(skipped.cached)
+        self.assertEqual(len(self.transport.calls), before)
+        self.assertNotIn("dehashed", skipped.detail.lower())
+
+    def test_phase_a_skip_dehashed_skips_only_credentials_module(self):
+        from raiox.phases import Ctx, load_catalog, publisher_for, run_phase_a
+
+        scan = self.tmp / "scan-skip"
+        scan.mkdir()
+        transport = raiox_helpers.MapTransport(raiox_helpers.phase_a_routes())
+        ctx = Ctx(
+            domain="example.com",
+            scan_dir=scan,
+            cache=DomainCache(self.tmp / "cache-skip", "example.com", ttl_hours=24, clock=lambda: self.clock["now"]),
+            transport=transport,
+            resolver=raiox_helpers.phase_a_resolver(),
+            probes=raiox_helpers.FakeProbes(),
+            catalog=load_catalog(),
+            publisher=publisher_for(scan, "a", clock=raiox_helpers.clock),
+            keys={"dehashed": raiox_helpers.SECRET_KEY},
+            profile="quick",
+            clock=raiox_helpers.clock,
+            skip_dehashed=True,
+        )
+        doc = run_phase_a(ctx)
+        self.assertEqual(doc["status"], "complete")
+        self.assertEqual(doc["modules"]["credentials"], "skipped")
+        self.assertEqual(doc["modules"]["surface"], "ok")
+        self.assertFalse(any("api.dehashed.com" in call["url"] for call in transport.calls))
+        raiox_helpers.validate(doc, "raio-x-fase-a-1.0.schema.json")
+
 
 if __name__ == "__main__":
     unittest.main()

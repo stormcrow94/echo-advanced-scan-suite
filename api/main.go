@@ -81,14 +81,15 @@ func (s *server) uniqueScanID(domain, outDir string) (string, error) {
 }
 
 type scanRequest struct {
-	Domain     string `json:"domain"`
-	Profile    string `json:"profile,omitempty"`     // quick | passive | presales | standard | deep
-	ReportLang string `json:"report_lang,omitempty"` // en | pt-BR | both
-	Format     string `json:"format,omitempty"`      // pdf | json | both | none
-	RaioX      string `json:"raio_x,omitempty"`      // auto | quick | initial | full | off
-	Title      string `json:"title,omitempty"`
-	Client     string `json:"client,omitempty"`
-	Author     string `json:"author,omitempty"`
+	Domain       string `json:"domain"`
+	Profile      string `json:"profile,omitempty"`     // quick | passive | presales | standard | deep
+	ReportLang   string `json:"report_lang,omitempty"` // en | pt-BR | both
+	Format       string `json:"format,omitempty"`      // pdf | json | both | none
+	RaioX        string `json:"raio_x,omitempty"`      // auto | quick | initial | full | off
+	SkipDehashed bool   `json:"skip_dehashed,omitempty"`
+	Title        string `json:"title,omitempty"`
+	Client       string `json:"client,omitempty"`
+	Author       string `json:"author,omitempty"`
 }
 
 type scanStatus struct {
@@ -278,6 +279,9 @@ func (s *server) startScan(w http.ResponseWriter, r *http.Request) {
 		return
 	} else if v != "" {
 		args = append(args, "--raio-x", v)
+	}
+	if req.SkipDehashed {
+		args = append(args, "--skip-dehashed")
 	}
 	for flag, val := range map[string]string{"--report-title": req.Title, "--client": req.Client, "--author": req.Author} {
 		if val == "" {

@@ -42,6 +42,10 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _bool_env(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Gera o JSON do Raio-X de Exposição (fases A, B ou C).")
     parser.add_argument("--phase", required=True, choices=["a", "b", "c", "quick", "initial", "full"])
@@ -50,6 +54,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--cache-dir", default="")
     parser.add_argument("--catalog", default="")
     parser.add_argument("--profile", default="")
+    parser.add_argument("--skip-dehashed", action="store_true", default=_bool_env("ECHO_SKIP_DEHASHED"))
     args = parser.parse_args(argv)
     domain = safe_domain(args.domain)
     scan_dir = Path(args.scan_dir)
@@ -68,7 +73,7 @@ def main(argv: list[str] | None = None) -> int:
         catalog=catalog,
         publisher=publisher_for(scan_dir, letter),
         keys={
-            "dehashed": os.environ.get("DEHASHED_API_KEY", ""),
+            "dehashed": "" if args.skip_dehashed else os.environ.get("DEHASHED_API_KEY", ""),
             "abuseipdb": os.environ.get("ABUSEIPDB_API_KEY", ""),
             "virustotal": os.environ.get("VIRUSTOTAL_API_KEY", ""),
             "safe_browsing": os.environ.get("GOOGLE_SAFE_BROWSING_API_KEY", ""),
@@ -86,6 +91,7 @@ def main(argv: list[str] | None = None) -> int:
             "ssllabs_timeout": _int_env("SSLLABS_TIMEOUT_SEC", 120),
         },
         lookalike_runner=dnstwist_runner(float(os.environ.get("DNSTWIST_TIMEOUT_SEC") or 90)),
+        skip_dehashed=args.skip_dehashed,
     )
     doc = run_phase(letter, ctx)
     report = scan_dir / "report"

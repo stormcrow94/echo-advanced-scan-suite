@@ -60,6 +60,7 @@ class Ctx:
     limits: dict = field(default_factory=dict)
     lookalike_runner: object = None
     tls_runner: object = None
+    skip_dehashed: bool = False
 
 
 def load_catalog(path: Path | None = None) -> dict:
@@ -174,7 +175,8 @@ def run_phase_a(ctx: Ctx) -> dict:
             ips, ctx.transport, ctx.cache, _limit(ctx, "internetdb_max", 15)
         )),
         ("credentials", lambda: collect_credentials(
-            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "a", ctx.clock, _emails(ctx), _tokens(ctx)
+            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "a", ctx.clock, _emails(ctx), _tokens(ctx),
+            skip_dehashed=ctx.skip_dehashed,
         )),
         ("reputation", lambda: collect_reputation(
             ctx.domain, ips, ctx.resolver, ctx.transport, ctx.keys
@@ -419,7 +421,8 @@ def run_phase_b(ctx: Ctx) -> dict:
     _run_parallel(doc, ctx.publisher, lock, [
         ("certificates", certificates),
         ("credentials", lambda: collect_credentials(
-            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "b", ctx.clock, _emails(ctx), _tokens(ctx)
+            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "b", ctx.clock, _emails(ctx), _tokens(ctx),
+            skip_dehashed=ctx.skip_dehashed,
         )),
         ("email", lambda: collect_mail(
             ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache
@@ -482,7 +485,8 @@ def run_phase_c(ctx: Ctx) -> dict:
 
     _run_parallel(doc, ctx.publisher, lock, [
         ("credentials", lambda: collect_credentials(
-            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "c", ctx.clock, _emails(ctx), _tokens(ctx)
+            ctx.domain, ctx.transport, ctx.cache, ctx.keys.get("dehashed", ""), "c", ctx.clock, _emails(ctx), _tokens(ctx),
+            skip_dehashed=ctx.skip_dehashed,
         )),
         ("email", lambda: collect_mail(
             ctx.domain, ctx.resolver, ctx.transport, ctx.probes, ctx.cache

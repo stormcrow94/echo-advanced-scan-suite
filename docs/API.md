@@ -57,9 +57,17 @@ Inicia um scan assíncrono em background. O corpo JSON aceita no máximo **64 Ki
 | `report_lang` | Não | `en`, `pt-BR`, `both` | Padrão do `recon.sh` (`pt-BR`). |
 | `format` | Não | `pdf`, `json`, `both`, `none` | Padrão do `recon.sh` (`both`). |
 | `raio_x` | Não | `auto`, `quick`, `initial`, `full`, `off` | Padrão do `recon.sh` (`auto`, que segue o `profile`). |
+| `skip_dehashed` | Não | `true`, `false` | Booleano (padrão `false`). Quando `true`, repassa `--skip-dehashed` ao `recon.sh` para pular a consulta ao DeHashed mantendo o restante do Raio-X. |
 | `title` | Não | Texto até 80 chars (`^[\p{L}\p{N} .,&()_'/-]{0,80}$`) | Não pode começar com `-`. |
 | `client` | Não | Mesmo formato de `title` | Não pode começar com `-`. |
 | `author` | Não | Mesmo formato de `title` | Não pode começar com `-`. |
+
+```bash
+curl -s -X POST "$API/api/scans" \
+  -H "Authorization: Bearer $TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"domain":"example.com","profile":"quick","skip_dehashed":true}'
+```
 
 **Resposta `202 Accepted`:**
 

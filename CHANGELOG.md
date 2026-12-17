@@ -2,6 +2,17 @@
 
 Todas as mudanças relevantes deste projeto. Formato inspirado em [Keep a Changelog](https://keepachangelog.com/pt-BR/1.1.0/).
 
+## [Unreleased]
+
+### Adicionado
+- **Controle por scan para pular a consulta ao DeHashed:**
+  - Campo booleano opcional `skip_dehashed` em `POST /api/scans` (`api/main.go`), flag `--skip-dehashed` em `recon.sh` e `report/raiox_cli.py`, além da variável de ambiente `ECHO_SKIP_DEHASHED=1` (documentada em `.env.example`, `docs/API.md`, `docs/RAIO-X.md`, `README.md` e `README.pt-BR.md`). Quando ativo, o módulo `credentials` do Raio-X fica `skipped` sem consultar a API do DeHashed e sem desligar o restante da análise.
+
+### Corrigido
+- **Compatibilidade do `nuclei` em CPUs Xeon sem `PCLMULQDQ`/`AVX` (ex.: Xeon E5504):**
+  - O `Dockerfile` agora compila o `nuclei` (`NUCLEI_VERSION`) com `-tags gofuzz`, selecionando o fallback oficial em Go puro (`github.com/goccy/go-json`) no lugar de `github.com/bytedance/sonic` e eliminando o crash silencioso por `SIGILL`.
+  - O `recon.sh` agora verifica código de saída diferente de zero e sinais/panics (`SIG*`, `panic:`, `fatal error:`) em `vulns/nuclei.err`, marcando o módulo como `failed` em caso de falha em vez de reportar `[✔] nuclei: 0 achados`.
+
 ## [2.1] - 2026-12-13 (branch `echo2.1`)
 
 ### Adicionado
